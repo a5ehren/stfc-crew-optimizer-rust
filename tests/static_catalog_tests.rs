@@ -18,7 +18,14 @@ fn loads_embedded_catalog() {
         .keys()
         .next()
         .expect("forbidden tech IDs exist");
-    assert!(!catalog.forbidden_tech_effects(forbidden_tech_id).is_empty());
+    let max_tier = catalog.forbidden_tech[forbidden_tech_id]
+        .keys()
+        .filter_map(|tier| tier.parse::<i64>().ok())
+        .max()
+        .expect("forbidden tech tiers exist");
+    assert!(!catalog
+        .forbidden_tech_effects(forbidden_tech_id, max_tier)
+        .is_empty());
 }
 
 #[test]
@@ -52,6 +59,25 @@ fn resolves_fixture_module_effect() {
     assert_eq!(effects[0].values[1], 110.0);
 }
 
+#[test]
+fn resolves_forbidden_tech_effects_through_unlocked_tier() {
+    let catalog = StaticCatalog::from_json(FIXTURE).expect("fixture catalog parses");
+
+    let tier_1 = catalog.forbidden_tech_effects("9001", 1);
+    let tier_2 = catalog.forbidden_tech_effects("9001", 2);
+
+    assert_eq!(tier_1.len(), 1);
+    assert_eq!(tier_1[0].modifier_code, "201");
+    assert_eq!(
+        tier_2
+            .iter()
+            .map(|effect| effect.modifier_code.as_str())
+            .collect::<Vec<_>>(),
+        vec!["201", "202"]
+    );
+    assert!(catalog.forbidden_tech_effects("9001", 0).is_empty());
+}
+
 const FIXTURE: &str = r#"{
   "build_label": "test-fixture",
   "research": {
@@ -76,6 +102,27 @@ const FIXTURE: &str = r#"{
       "show_percentage": false
     }]
   },
-  "forbidden_tech": {},
+  "forbidden_tech": {
+    "9001": {
+      "1": [{
+        "source_id": "9001",
+        "source_name": "loca:forbidden-tech-9001",
+        "modifier_code": "201",
+        "modifier_label": "Modifier 201",
+        "op": "BUFFOPERATION_ADD",
+        "values": [1.0, 2.0],
+        "show_percentage": false
+      }],
+      "2": [{
+        "source_id": "9001",
+        "source_name": "loca:forbidden-tech-9001",
+        "modifier_code": "202",
+        "modifier_label": "Modifier 202",
+        "op": "BUFFOPERATION_ADD",
+        "values": [3.0, 4.0],
+        "show_percentage": false
+      }]
+    }
+  },
   "buffs_by_id": {}
 }"#;

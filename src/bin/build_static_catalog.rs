@@ -9,7 +9,7 @@ struct CompactCatalog {
     build_label: String,
     research: BTreeMap<String, Vec<CompactEffect>>,
     modules: BTreeMap<String, Vec<CompactEffect>>,
-    forbidden_tech: BTreeMap<String, Vec<CompactEffect>>,
+    forbidden_tech: BTreeMap<String, BTreeMap<String, Vec<CompactEffect>>>,
     buffs_by_id: BTreeMap<String, Vec<CompactEffect>>,
 }
 
@@ -120,6 +120,7 @@ struct GenerationStats {
     forbidden_tech_sources: usize,
     missing_effect_refs: usize,
     malformed_effects: usize,
+    malformed_tiers: usize,
     malformed_value_entries: usize,
     empty_sources: usize,
 }
@@ -127,18 +128,24 @@ struct GenerationStats {
 impl GenerationStats {
     fn print_summary(&self, catalog: &CompactCatalog) {
         eprintln!(
-            "static catalog: research={} modules={} forbidden_tech={} buffs_by_id={} \
+            "static catalog: research={} modules={} forbidden_tech={} forbidden_tech_tiers={} buffs_by_id={} \
              sources(research={}, modules={}, forbidden_tech={}) \
-             skipped(missing_effect_refs={}, malformed_effects={}, malformed_value_entries={}, empty_sources={})",
+             skipped(missing_effect_refs={}, malformed_effects={}, malformed_tiers={}, malformed_value_entries={}, empty_sources={})",
             catalog.research.len(),
             catalog.modules.len(),
             catalog.forbidden_tech.len(),
+            catalog
+                .forbidden_tech
+                .values()
+                .map(BTreeMap::len)
+                .sum::<usize>(),
             catalog.buffs_by_id.len(),
             self.research_sources,
             self.module_sources,
             self.forbidden_tech_sources,
             self.missing_effect_refs,
             self.malformed_effects,
+            self.malformed_tiers,
             self.malformed_value_entries,
             self.empty_sources,
         );
@@ -221,9 +228,14 @@ fn add_forbidden_tech(
             continue;
         };
         let source = source_name(tech, tech_id);
-        let mut rows = Vec::new();
+        let mut rows_by_tier = BTreeMap::new();
         if let Some(tiers) = tech.get("tiers").and_then(Value::as_array) {
             for tier in tiers {
+                let Some(tier_id) = tier.get("tier").and_then(Value::as_i64) else {
+                    stats.malformed_tiers += 1;
+                    continue;
+                };
+                let mut rows = Vec::new();
                 if let Some(effect_ids) = tier.get("buffEffectsIds").and_then(Value::as_array) {
                     for effect_id in effect_ids.iter().filter_map(Value::as_str) {
                         let Some(effect) = effects.get(effect_id) else {
@@ -240,10 +252,15 @@ fn add_forbidden_tech(
                         }
                     }
                 }
+                if !rows.is_empty() {
+                    rows_by_tier.insert(tier_id.to_string(), rows);
+                }
             }
         }
-        if !rows.is_empty() {
-            catalog.forbidden_tech.insert(tech_id.to_string(), rows);
+        if !rows_by_tier.is_empty() {
+            catalog
+                .forbidden_tech
+                .insert(tech_id.to_string(), rows_by_tier);
         } else {
             stats.empty_sources += 1;
         }

@@ -21,7 +21,7 @@ pub struct StaticCatalog {
     pub build_label: String,
     pub research: BTreeMap<String, Vec<CatalogEffect>>,
     pub modules: BTreeMap<String, Vec<CatalogEffect>>,
-    pub forbidden_tech: BTreeMap<String, Vec<CatalogEffect>>,
+    pub forbidden_tech: BTreeMap<String, BTreeMap<String, Vec<CatalogEffect>>>,
     pub buffs_by_id: BTreeMap<String, Vec<CatalogEffect>>,
 }
 
@@ -48,11 +48,24 @@ impl StaticCatalog {
         self.modules.get(module_id).cloned().unwrap_or_default()
     }
 
-    pub fn forbidden_tech_effects(&self, tech_id: &str) -> Vec<CatalogEffect> {
-        self.forbidden_tech
-            .get(tech_id)
-            .cloned()
-            .unwrap_or_default()
+    pub fn forbidden_tech_effects(&self, tech_id: &str, unlocked_tier: i64) -> Vec<CatalogEffect> {
+        let Some(tiers) = self.forbidden_tech.get(tech_id) else {
+            return Vec::new();
+        };
+
+        let mut unlocked_effects = tiers
+            .iter()
+            .filter_map(|(tier, effects)| {
+                let tier = tier.parse::<i64>().ok()?;
+                (tier <= unlocked_tier).then_some((tier, effects))
+            })
+            .collect::<Vec<_>>();
+        unlocked_effects.sort_by_key(|(tier, _)| *tier);
+
+        unlocked_effects
+            .into_iter()
+            .flat_map(|(_, effects)| effects.iter().cloned())
+            .collect()
     }
 
     pub fn buff_effects(&self, buff_id: &str) -> Vec<CatalogEffect> {

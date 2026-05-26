@@ -48,25 +48,31 @@ pub fn build_buff_summary(snapshot: &RawSnapshot, catalog: &StaticCatalog) -> Bu
         &mut groups,
         SourceCategory::Building,
         snapshot.rows("module"),
-        |id| catalog.module_effects(id),
+        |id, _| Ok(catalog.module_effects(id)),
     );
     collect_rows(
         &mut groups,
         SourceCategory::Research,
         snapshot.rows("research"),
-        |id| catalog.research_effects(id),
+        |id, _| Ok(catalog.research_effects(id)),
     );
     collect_rows(
         &mut groups,
         SourceCategory::GlobalBuff,
         snapshot.rows("buff"),
-        |id| catalog.buff_effects(id),
+        |id, _| Ok(catalog.buff_effects(id)),
     );
     collect_rows(
         &mut groups,
         SourceCategory::ForbiddenTech,
         snapshot.rows("ft"),
-        |id| catalog.forbidden_tech_effects(id),
+        |id, row| {
+            let tier = row
+                .get("tier")
+                .and_then(value_to_i64)
+                .ok_or_else(|| "invalid forbidden tech tier".to_string())?;
+            Ok(catalog.forbidden_tech_effects(id, tier))
+        },
     );
 
     let unresolved_sources = groups.values().map(|group| group.unresolved_count).sum();
@@ -83,35 +89,27 @@ fn collect_rows<F>(
     rows: Vec<&Value>,
     lookup: F,
 ) where
-    F: Fn(&str) -> Vec<CatalogEffect>,
+    F: Fn(&str, &Value) -> Result<Vec<CatalogEffect>, String>,
 {
     for row in rows {
         let source_id = source_id_for(category, row).unwrap_or_else(|| "unknown".to_string());
         let level = row.get("level").and_then(Value::as_i64);
-        let effects = lookup(&source_id);
+        let effects = match lookup(&source_id, row) {
+            Ok(effects) => effects,
+            Err(reason) => {
+                add_unresolved_source(groups, category, source_id, level, reason);
+                continue;
+            }
+        };
 
         if effects.is_empty() {
-            let key = "unresolved".to_string();
-            let group = groups
-                .entry(key.clone())
-                .or_insert_with(|| BuffSummaryGroup {
-                    modifier_code: key,
-                    modifier_label: "Unresolved".to_string(),
-                    known_total: 0.0,
-                    source_count: 0,
-                    unresolved_count: 0,
-                    sources: Vec::new(),
-                });
-            group.source_count += 1;
-            group.unresolved_count += 1;
-            group.sources.push(BuffSourceRow {
+            add_unresolved_source(
+                groups,
                 category,
                 source_id,
-                source_name: "Unresolved source".to_string(),
                 level,
-                effect_value: None,
-                unresolved_reason: Some("catalog miss".to_string()),
-            });
+                "catalog miss".to_string(),
+            );
             continue;
         }
 
@@ -147,6 +145,36 @@ fn collect_rows<F>(
     }
 }
 
+fn add_unresolved_source(
+    groups: &mut BTreeMap<String, BuffSummaryGroup>,
+    category: SourceCategory,
+    source_id: String,
+    level: Option<i64>,
+    reason: String,
+) {
+    let key = "unresolved".to_string();
+    let group = groups
+        .entry(key.clone())
+        .or_insert_with(|| BuffSummaryGroup {
+            modifier_code: key,
+            modifier_label: "Unresolved".to_string(),
+            known_total: 0.0,
+            source_count: 0,
+            unresolved_count: 0,
+            sources: Vec::new(),
+        });
+    group.source_count += 1;
+    group.unresolved_count += 1;
+    group.sources.push(BuffSourceRow {
+        category,
+        source_id,
+        source_name: "Unresolved source".to_string(),
+        level,
+        effect_value: None,
+        unresolved_reason: Some(reason),
+    });
+}
+
 fn source_id_for(category: SourceCategory, row: &Value) -> Option<String> {
     let field = match category {
         SourceCategory::Building => "bid",
@@ -162,6 +190,14 @@ fn value_to_string(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn value_to_i64(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(number) => number.as_i64(),
+        Value::String(text) => text.parse().ok(),
         _ => None,
     }
 }
