@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::buff_summary::{build_buff_summary, BuffSummary};
 use crate::core::raw_snapshot::RawSnapshot;
-use crate::core::snapshot_store::{load_snapshot, save_snapshot};
+use crate::core::snapshot_store::{load_snapshot, save_snapshot, SnapshotStoreError};
 use crate::core::static_catalog::StaticCatalog;
 use crate::core::sync_payload::ParsedBatch;
 
@@ -52,14 +52,23 @@ impl AppHandle {
         }
     }
 
-    pub fn apply_batch(&self, batch: &ParsedBatch, prime_sync: Option<bool>) {
+    pub fn apply_batch(
+        &self,
+        batch: &ParsedBatch,
+        prime_sync: Option<bool>,
+    ) -> Result<(), SnapshotStoreError> {
         let mut guard = self.inner.write().expect("app state lock poisoned");
-        guard.snapshot.apply_batch(batch, prime_sync);
-        if let Err(error) = save_snapshot(&self.snapshot_path, &guard.snapshot) {
+        let mut candidate = guard.snapshot.clone();
+        candidate.apply_batch(batch, prime_sync);
+
+        if let Err(error) = save_snapshot(&self.snapshot_path, &candidate) {
             guard.last_error = Some(error.to_string());
-        } else {
-            guard.last_error = None;
+            return Err(error);
         }
+
+        guard.snapshot = candidate;
+        guard.last_error = None;
+        Ok(())
     }
 
     pub fn dashboard(&self) -> DashboardModel {
