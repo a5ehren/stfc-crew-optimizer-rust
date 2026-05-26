@@ -1,34 +1,29 @@
-# Development
+# STFC Crew Optimizer
 
-Your new jumpstart project includes basic organization with an organized `assets` folder and a `components` folder.
-If you chose to develop with the router feature, you will also have a `views` folder.
+Local desktop tooling for inspecting STFC account state and derived buff summaries.
 
-```
-project/
-├─ assets/ # Any assets that are used by the app should be placed here
-├─ src/
-│  ├─ main.rs # The entrypoint for the app. It also defines the routes for the app.
-│  ├─ components/
-│  │  ├─ mod.rs # Defines the components module
-│  │  ├─ hero.rs # The Hero component for use in the home page
-│  │  ├─ echo.rs # The echo component uses server functions to communicate with the server
-│  ├─ views/ # The views each route will render in the app.
-│  │  ├─ mod.rs # Defines the module for the views route and re-exports the components for each route
-│  │  ├─ blog.rs # The component that will render at the /blog/:id route
-│  │  ├─ home.rs # The component that will render at the / route
-├─ Cargo.toml # The Cargo.toml file defines the dependencies and feature flags for your project
-```
+## Development
 
-### Serving Your App
-
-Run the following command in the root of your project to start developing with the default platform:
+Run the desktop app from the repository root:
 
 ```bash
 dx serve --platform desktop
 ```
 
-To run for a different platform, use the `--platform platform` flag. E.g.
-```bash
-dx serve --platform desktop
+## Local STFC Mod Sync
+
+When the app starts, it runs a local receiver for `stfc-mod` sync data:
+
+```text
+http://127.0.0.1:38571/sync
 ```
 
+Point the `stfc-mod` sync target URL at that endpoint. The receiver accepts the existing `stfc-mod` JSON array payloads as-is, and it does not require `stfc-sync-token`.
+
+The app stores one latest raw snapshot at:
+
+```text
+data/latest-sync-snapshot.json
+```
+
+That file is not a history log. Each accepted sync merges into the current snapshot, and accepted sync rows replace previous rows for the same entity key grouped by sync type.

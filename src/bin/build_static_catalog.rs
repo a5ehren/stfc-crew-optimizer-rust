@@ -268,9 +268,7 @@ fn compact_effect(
         stats.malformed_effects += 1;
         return None;
     };
-    let Some(values) = numeric_values(value_entries, stats) else {
-        return None;
-    };
+    let values = numeric_values(value_entries, stats)?;
 
     Some(CompactEffect {
         source_id: source_id.to_string(),
