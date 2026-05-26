@@ -71,6 +71,11 @@ impl AppHandle {
         Ok(())
     }
 
+    pub fn record_runtime_error(&self, error: impl Into<String>) {
+        let mut guard = self.inner.write().expect("app state lock poisoned");
+        guard.last_error = Some(error.into());
+    }
+
     pub fn dashboard(&self) -> DashboardModel {
         let guard = self.inner.read().expect("app state lock poisoned");
         let mut counts = guard

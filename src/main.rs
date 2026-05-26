@@ -30,8 +30,14 @@ fn main() {
         .join("latest-sync-snapshot.json");
     let catalog = StaticCatalog::embedded().expect("load embedded static catalog");
     let app_handle = AppHandle::load(snapshot_path, catalog, receiver_url);
-    let _receiver =
-        spawn_receiver(app_handle.clone(), bind_addr).expect("start local sync receiver");
+    let _receiver = match spawn_receiver(app_handle.clone(), bind_addr.clone()) {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            app_handle
+                .record_runtime_error(format!("start local sync receiver at {bind_addr}: {error}"));
+            None
+        }
+    };
 
     APP_HANDLE.set(app_handle).expect("set app handle");
     dioxus::launch(App);
