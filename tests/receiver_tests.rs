@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::net::TcpListener;
 use std::path::Path;
 
 use axum::body::{to_bytes, Body};
@@ -6,7 +7,7 @@ use axum::http::{Request, StatusCode};
 use serde_json::json;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
-use stfc_crew_optimizer_rust::core::receiver::router;
+use stfc_crew_optimizer_rust::core::receiver::{router, spawn_receiver};
 use stfc_crew_optimizer_rust::core::snapshot_store::{load_snapshot, save_snapshot};
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
 use tower::ServiceExt;
@@ -118,6 +119,19 @@ async fn persistence_failure_returns_500_and_leaves_counts_unchanged() {
     let dashboard = app.dashboard();
     assert_eq!(dashboard.counts, vec![("research".to_string(), 1)]);
     assert!(dashboard.last_error.is_some());
+}
+
+#[test]
+fn spawn_receiver_returns_bind_errors_without_spawning() {
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bind_addr = occupied.local_addr().unwrap().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    let app = AppHandle::load(path, empty_catalog(), format!("http://{bind_addr}"));
+
+    let error = spawn_receiver(app, bind_addr).expect_err("occupied port should fail to bind");
+
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 }
 
 async fn post_sync(
