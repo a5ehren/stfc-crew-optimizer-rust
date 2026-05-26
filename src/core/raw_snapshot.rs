@@ -89,7 +89,12 @@ impl RawSnapshot {
             )),
             Some("slot") => Self::field_key(row, "sid"),
             Some("buff") => Self::field_key(row, "bid"),
-            Some("battlelog") => Self::field_key(row, "bid").or_else(|| Self::field_key(row, "id")),
+            Some("battlelog") => Self::field_key(row, "bid")
+                .or_else(|| Self::field_key(row, "id"))
+                .or_else(|| {
+                    row.get("journal")
+                        .and_then(|journal| Self::field_key(journal, "id"))
+                }),
             Some("completed_job") => Self::field_key(row, "uuid"),
             Some("emerald_chain") => Self::field_key(row, "bid")
                 .or_else(|| Self::field_key(row, "id"))

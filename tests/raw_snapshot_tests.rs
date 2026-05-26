@@ -93,6 +93,16 @@ fn uses_stable_keys_for_known_current_sync_shapes() {
         Some("123")
     );
     assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"battlelog","names":[],"journal":{"id":987}}))
+            .as_deref(),
+        Some("987")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"battlelog","names":[],"journal":{"id":"battle-987"}}))
+            .as_deref(),
+        Some("battle-987")
+    );
+    assert_eq!(
         RawSnapshot::row_key(&json!({"type":"active_mission","mid":789})).as_deref(),
         Some("789")
     );
@@ -125,6 +135,27 @@ fn replaces_repeated_job_uuid_rows_without_unknown_history() {
 
     assert_eq!(snapshot.rows("job").len(), 1);
     assert_eq!(snapshot.rows("job")[0]["progress"], 2);
+    assert!(snapshot.unknown_rows.is_empty());
+}
+
+#[test]
+fn replaces_repeated_battlelog_journal_rows_without_unknown_history() {
+    let mut snapshot = RawSnapshot::default();
+    let first = parse_sync_body(
+        br#"[{"type":"battlelog","names":{"attacker":"A"},"journal":{"id":987,"outcome":"loss"}}]"#,
+    )
+    .unwrap();
+    let second = parse_sync_body(
+        br#"[{"type":"battlelog","names":{"attacker":"B"},"journal":{"id":987,"outcome":"win"}}]"#,
+    )
+    .unwrap();
+
+    snapshot.apply_batch(&first, None);
+    snapshot.apply_batch(&second, None);
+
+    assert_eq!(snapshot.rows("battlelog").len(), 1);
+    assert_eq!(snapshot.rows("battlelog")[0]["names"]["attacker"], "B");
+    assert_eq!(snapshot.rows("battlelog")[0]["journal"]["outcome"], "win");
     assert!(snapshot.unknown_rows.is_empty());
 }
 
