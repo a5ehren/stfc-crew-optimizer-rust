@@ -34,6 +34,8 @@ impl RawSnapshot {
                         if let Some(buffs) = self.by_type.get_mut("buff") {
                             buffs.remove(&key);
                         }
+                    } else {
+                        self.unknown_rows.push(row.raw.clone());
                     }
                 }
                 Some(row_type) => {

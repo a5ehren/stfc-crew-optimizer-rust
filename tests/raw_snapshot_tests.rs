@@ -33,6 +33,17 @@ fn removes_active_buffs_when_expired_buff_arrives() {
 }
 
 #[test]
+fn retains_unkeyed_expired_buff_rows_for_inspection() {
+    let mut snapshot = RawSnapshot::default();
+    let batch = parse_sync_body(br#"[{"type":"expired_buff","reason":"missing bid"}]"#).unwrap();
+
+    snapshot.apply_batch(&batch, None);
+
+    assert_eq!(snapshot.unknown_rows.len(), 1);
+    assert_eq!(snapshot.unknown_rows[0]["reason"], "missing bid");
+}
+
+#[test]
 fn keeps_unknown_rows_for_inspection() {
     let mut snapshot = RawSnapshot::default();
     let batch = parse_sync_body(br#"[{"type":"new_surface","id":99,"value":"kept"}]"#).unwrap();
