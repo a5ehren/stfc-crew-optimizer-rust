@@ -34,14 +34,18 @@ pub enum SnapshotStoreError {
 }
 
 pub fn load_snapshot(path: &Path) -> Result<RawSnapshot, SnapshotStoreError> {
-    if !path.exists() {
-        return Ok(RawSnapshot::default());
-    }
-
-    let bytes = std::fs::read(path).map_err(|source| SnapshotStoreError::Read {
-        path: path.display().to_string(),
-        source,
-    })?;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RawSnapshot::default());
+        }
+        Err(source) => {
+            return Err(SnapshotStoreError::Read {
+                path: path.display().to_string(),
+                source,
+            });
+        }
+    };
 
     serde_json::from_slice(&bytes).map_err(|source| SnapshotStoreError::Decode {
         path: path.display().to_string(),

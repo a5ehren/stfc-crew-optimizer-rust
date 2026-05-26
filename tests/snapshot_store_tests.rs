@@ -1,6 +1,8 @@
 use serde_json::json;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
-use stfc_crew_optimizer_rust::core::snapshot_store::{load_snapshot, save_snapshot};
+use stfc_crew_optimizer_rust::core::snapshot_store::{
+    load_snapshot, save_snapshot, SnapshotStoreError,
+};
 
 #[test]
 fn missing_snapshot_loads_empty() {
@@ -42,4 +44,16 @@ fn corrupt_snapshot_returns_error_without_deleting_file() {
 
     assert!(err.to_string().contains("read snapshot"));
     assert!(path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_snapshot_path_returns_read_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    std::os::unix::fs::symlink(&path, &path).unwrap();
+
+    let err = load_snapshot(&path).expect_err("read errors are not treated as missing files");
+
+    assert!(matches!(err, SnapshotStoreError::Read { .. }));
 }
