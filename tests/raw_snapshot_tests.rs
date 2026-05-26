@@ -199,6 +199,42 @@ fn malformed_active_mission_batch_does_not_erase_existing_set() {
 }
 
 #[test]
+fn completed_mission_removes_matching_active_mission_without_unknown_history() {
+    let mut snapshot = RawSnapshot::default();
+    let active =
+        parse_sync_body(br#"[{"type":"active_mission","mid":1,"status":"active"}]"#).unwrap();
+    let completed =
+        parse_sync_body(br#"[{"type":"mission","mid":1,"status":"complete"}]"#).unwrap();
+
+    snapshot.apply_batch(&active, None);
+    snapshot.apply_batch(&completed, None);
+
+    assert!(snapshot.rows("active_mission").is_empty());
+    assert_eq!(snapshot.rows("mission").len(), 1);
+    assert_eq!(snapshot.rows("mission")[0]["mid"], 1);
+    assert_eq!(snapshot.rows("mission")[0]["status"], "complete");
+    assert!(snapshot.unknown_rows.is_empty());
+}
+
+#[test]
+fn malformed_completed_mission_does_not_erase_active_missions() {
+    let mut snapshot = RawSnapshot::default();
+    let active =
+        parse_sync_body(br#"[{"type":"active_mission","mid":1,"status":"active"}]"#).unwrap();
+    let malformed =
+        parse_sync_body(br#"[{"type":"mission","status":"missing mission id"}]"#).unwrap();
+
+    snapshot.apply_batch(&active, None);
+    snapshot.apply_batch(&malformed, None);
+
+    assert_eq!(snapshot.rows("active_mission").len(), 1);
+    assert_eq!(snapshot.rows("active_mission")[0]["mid"], 1);
+    assert!(snapshot.rows("mission").is_empty());
+    assert_eq!(snapshot.unknown_rows.len(), 1);
+    assert_eq!(snapshot.unknown_rows[0]["status"], "missing mission id");
+}
+
+#[test]
 fn completed_job_removes_active_job_without_tombstone_history() {
     let mut snapshot = RawSnapshot::default();
     let active =

@@ -58,6 +58,19 @@ impl RawSnapshot {
                         self.unknown_rows.push(row.raw.clone());
                     }
                 }
+                Some("mission") => {
+                    if let Some(key) = Self::row_key(&row.raw) {
+                        if let Some(active_missions) = self.by_type.get_mut("active_mission") {
+                            active_missions.remove(&key);
+                        }
+                        self.by_type
+                            .entry("mission".to_owned())
+                            .or_default()
+                            .insert(key, row.raw.clone());
+                    } else {
+                        self.unknown_rows.push(row.raw.clone());
+                    }
+                }
                 Some(row_type) => {
                     if let Some(key) = Self::row_key(&row.raw) {
                         self.by_type
