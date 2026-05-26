@@ -5,6 +5,20 @@ fn loads_embedded_catalog() {
     let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
 
     assert!(!catalog.build_label.is_empty());
+    assert!(!catalog.research.is_empty());
+    assert!(!catalog.modules.is_empty());
+    assert!(!catalog.forbidden_tech.is_empty());
+    assert!(!catalog.buffs_by_id.is_empty());
+
+    let buff_id = catalog.buffs_by_id.keys().next().expect("buff IDs exist");
+    assert!(!catalog.buff_effects(buff_id).is_empty());
+
+    let forbidden_tech_id = catalog
+        .forbidden_tech
+        .keys()
+        .next()
+        .expect("forbidden tech IDs exist");
+    assert!(!catalog.forbidden_tech_effects(forbidden_tech_id).is_empty());
 }
 
 #[test]
