@@ -22,6 +22,8 @@ impl RawSnapshot {
         }
         self.last_sync_unix_ms = Some(current_unix_ms());
 
+        let mut active_missions: Option<BTreeMap<String, Value>> = None;
+
         for row in &batch.rows {
             if row.kind == ParsedRowKind::Unknown {
                 self.unknown_rows.push(row.raw.clone());
@@ -34,6 +36,15 @@ impl RawSnapshot {
                         if let Some(jobs) = self.by_type.get_mut("job") {
                             jobs.remove(&key);
                         }
+                    } else {
+                        self.unknown_rows.push(row.raw.clone());
+                    }
+                }
+                Some("active_mission") => {
+                    if let Some(key) = Self::row_key(&row.raw) {
+                        active_missions
+                            .get_or_insert_with(BTreeMap::new)
+                            .insert(key, row.raw.clone());
                     } else {
                         self.unknown_rows.push(row.raw.clone());
                     }
@@ -59,6 +70,11 @@ impl RawSnapshot {
                 }
                 None => self.unknown_rows.push(row.raw.clone()),
             }
+        }
+
+        if let Some(active_missions) = active_missions {
+            self.by_type
+                .insert("active_mission".to_owned(), active_missions);
         }
     }
 
