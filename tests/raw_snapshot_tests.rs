@@ -92,4 +92,68 @@ fn uses_stable_keys_for_known_current_sync_shapes() {
         RawSnapshot::row_key(&json!({"type":"buff","bid":123})).as_deref(),
         Some("123")
     );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"active_mission","mid":789})).as_deref(),
+        Some("789")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"job","uuid":"job-1"})).as_deref(),
+        Some("job-1")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"completed_job","uuid":"job-1"})).as_deref(),
+        Some("job-1")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"emerald_chain","level":12})).as_deref(),
+        Some("current")
+    );
+}
+
+#[test]
+fn replaces_repeated_job_uuid_rows_without_unknown_history() {
+    let mut snapshot = RawSnapshot::default();
+    let first =
+        parse_sync_body(br#"[{"type":"job","uuid":"job-1","state":"running","progress":1}]"#)
+            .unwrap();
+    let second =
+        parse_sync_body(br#"[{"type":"job","uuid":"job-1","state":"running","progress":2}]"#)
+            .unwrap();
+
+    snapshot.apply_batch(&first, None);
+    snapshot.apply_batch(&second, None);
+
+    assert_eq!(snapshot.rows("job").len(), 1);
+    assert_eq!(snapshot.rows("job")[0]["progress"], 2);
+    assert!(snapshot.unknown_rows.is_empty());
+}
+
+#[test]
+fn completed_job_removes_active_job_without_tombstone_history() {
+    let mut snapshot = RawSnapshot::default();
+    let active =
+        parse_sync_body(br#"[{"type":"job","uuid":"job-1","state":"running","progress":1}]"#)
+            .unwrap();
+    let completed = parse_sync_body(br#"[{"type":"completed_job","uuid":"job-1"}]"#).unwrap();
+
+    snapshot.apply_batch(&active, None);
+    snapshot.apply_batch(&completed, None);
+
+    assert!(snapshot.rows("job").is_empty());
+    assert!(snapshot.rows("completed_job").is_empty());
+    assert!(snapshot.unknown_rows.is_empty());
+}
+
+#[test]
+fn replaces_repeated_emerald_chain_rows_as_singleton() {
+    let mut snapshot = RawSnapshot::default();
+    let first = parse_sync_body(br#"[{"type":"emerald_chain","level":11}]"#).unwrap();
+    let second = parse_sync_body(br#"[{"type":"emerald_chain","level":12}]"#).unwrap();
+
+    snapshot.apply_batch(&first, None);
+    snapshot.apply_batch(&second, None);
+
+    assert_eq!(snapshot.rows("emerald_chain").len(), 1);
+    assert_eq!(snapshot.rows("emerald_chain")[0]["level"], 12);
+    assert!(snapshot.unknown_rows.is_empty());
 }

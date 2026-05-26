@@ -41,8 +41,10 @@ pub fn parse_sync_body(body: &[u8]) -> Result<ParsedBatch, SyncPayloadError> {
             .ok_or(SyncPayloadError::ExpectedObject(index))?;
         let row_type = string_field(object, "type");
         let kind = match row_type.as_deref() {
-            Some("battlelog")
+            Some("active_mission")
+            | Some("battlelog")
             | Some("buff")
+            | Some("completed_job")
             | Some("emerald_chain")
             | Some("expired_buff")
             | Some("ft")

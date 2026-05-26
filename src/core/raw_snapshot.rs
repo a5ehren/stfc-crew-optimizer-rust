@@ -29,6 +29,15 @@ impl RawSnapshot {
             }
 
             match row.row_type.as_deref() {
+                Some("completed_job") => {
+                    if let Some(key) = Self::row_key(&row.raw) {
+                        if let Some(jobs) = self.by_type.get_mut("job") {
+                            jobs.remove(&key);
+                        }
+                    } else {
+                        self.unknown_rows.push(row.raw.clone());
+                    }
+                }
                 Some("expired_buff") => {
                     if let Some(key) = Self::field_key(&row.raw, "bid") {
                         if let Some(buffs) = self.by_type.get_mut("buff") {
@@ -62,6 +71,7 @@ impl RawSnapshot {
 
     pub fn row_key(row: &Value) -> Option<String> {
         match row.get("type").and_then(Value::as_str) {
+            Some("active_mission") => Self::field_key(row, "mid"),
             Some("research") => Self::field_key(row, "rid"),
             Some("module") => Self::field_key(row, "bid"),
             Some("ship") => Self::field_key(row, "psid"),
@@ -80,10 +90,13 @@ impl RawSnapshot {
             Some("slot") => Self::field_key(row, "sid"),
             Some("buff") => Self::field_key(row, "bid"),
             Some("battlelog") => Self::field_key(row, "bid").or_else(|| Self::field_key(row, "id")),
-            Some("emerald_chain") => {
-                Self::field_key(row, "bid").or_else(|| Self::field_key(row, "id"))
-            }
-            Some("job") => Self::field_key(row, "id").or_else(|| Self::field_key(row, "jid")),
+            Some("completed_job") => Self::field_key(row, "uuid"),
+            Some("emerald_chain") => Self::field_key(row, "bid")
+                .or_else(|| Self::field_key(row, "id"))
+                .or_else(|| Some("current".to_owned())),
+            Some("job") => Self::field_key(row, "uuid")
+                .or_else(|| Self::field_key(row, "id"))
+                .or_else(|| Self::field_key(row, "jid")),
             Some("mission") => Self::field_key(row, "mid"),
             Some("resource") => Self::field_key(row, "rid").or_else(|| Self::field_key(row, "id")),
             _ => None,

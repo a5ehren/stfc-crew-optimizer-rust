@@ -7,15 +7,21 @@ fn parses_known_rows_without_requiring_headers() {
         {"type":"module","bid":59,"level":22},
         {"type":"ship","psid":100,"hull_id":200,"tier":3,"level":15,"level_percentage":0.5,"components":[1,2]},
         {"type":"buff","bid":123,"level":4,"expiry_time":null},
-        {"type":"expired_buff","bid":456}
+        {"type":"expired_buff","bid":456},
+        {"type":"active_mission","mid":789},
+        {"type":"completed_job","uuid":"job-1"}
     ]"#;
 
     let parsed = parse_sync_body(body).expect("valid sync array");
 
-    assert_eq!(parsed.rows.len(), 5);
+    assert_eq!(parsed.rows.len(), 7);
     assert_eq!(parsed.rows[0].kind, ParsedRowKind::Known);
     assert_eq!(parsed.rows[1].row_type.as_deref(), Some("module"));
     assert_eq!(parsed.rows[4].row_type.as_deref(), Some("expired_buff"));
+    assert_eq!(parsed.rows[5].kind, ParsedRowKind::Known);
+    assert_eq!(parsed.rows[5].row_type.as_deref(), Some("active_mission"));
+    assert_eq!(parsed.rows[6].kind, ParsedRowKind::Known);
+    assert_eq!(parsed.rows[6].row_type.as_deref(), Some("completed_job"));
 }
 
 #[test]
