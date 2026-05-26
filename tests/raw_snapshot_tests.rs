@@ -1,0 +1,84 @@
+use serde_json::json;
+use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
+use stfc_crew_optimizer_rust::core::sync_payload::parse_sync_body;
+
+#[test]
+fn merges_latest_rows_by_sync_type_and_key() {
+    let mut snapshot = RawSnapshot::default();
+    let first = parse_sync_body(br#"[{"type":"research","rid":42,"level":1}]"#).unwrap();
+    let second = parse_sync_body(
+        br#"[{"type":"research","rid":42,"level":2},{"type":"module","bid":59,"level":22}]"#,
+    )
+    .unwrap();
+
+    snapshot.apply_batch(&first, None);
+    snapshot.apply_batch(&second, None);
+
+    assert_eq!(snapshot.rows("research").len(), 1);
+    assert_eq!(snapshot.rows("research")[0]["level"], 2);
+    assert_eq!(snapshot.rows("module")[0]["bid"], 59);
+}
+
+#[test]
+fn removes_active_buffs_when_expired_buff_arrives() {
+    let mut snapshot = RawSnapshot::default();
+    let add =
+        parse_sync_body(br#"[{"type":"buff","bid":123,"level":4,"expiry_time":null}]"#).unwrap();
+    let expire = parse_sync_body(br#"[{"type":"expired_buff","bid":123}]"#).unwrap();
+
+    snapshot.apply_batch(&add, None);
+    snapshot.apply_batch(&expire, None);
+
+    assert!(snapshot.rows("buff").is_empty());
+}
+
+#[test]
+fn keeps_unknown_rows_for_inspection() {
+    let mut snapshot = RawSnapshot::default();
+    let batch = parse_sync_body(br#"[{"type":"new_surface","id":99,"value":"kept"}]"#).unwrap();
+
+    snapshot.apply_batch(&batch, None);
+
+    assert_eq!(snapshot.unknown_rows.len(), 1);
+    assert_eq!(snapshot.unknown_rows[0]["value"], "kept");
+}
+
+#[test]
+fn uses_stable_keys_for_known_current_sync_shapes() {
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"research","rid":42})).as_deref(),
+        Some("42")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"module","bid":59})).as_deref(),
+        Some("59")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"ship","psid":100})).as_deref(),
+        Some("100")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"officer","oid":7})).as_deref(),
+        Some("7")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"ft","fid":8})).as_deref(),
+        Some("8")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"trait","oid":7,"tid":9})).as_deref(),
+        Some("7:9")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"inventory","item_type":1,"refid":55})).as_deref(),
+        Some("1:55")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"slot","sid":66})).as_deref(),
+        Some("66")
+    );
+    assert_eq!(
+        RawSnapshot::row_key(&json!({"type":"buff","bid":123})).as_deref(),
+        Some("123")
+    );
+}
