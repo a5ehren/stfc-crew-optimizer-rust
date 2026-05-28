@@ -13,7 +13,7 @@ fn generator_parses_decoded_static_shapes() {
             "hull-1": {
               "id": "hull-1",
               "type": "HULLTYPE_BATTLESHIP",
-              "componentDefaults": ["armor-1", "shield-1", "engine-1", "weapon-1"],
+              "componentDefaults": ["armor-1", "-1", "shield-1", "engine-1", "weapon-1"],
               "idRefs": { "locaId": "hull-name" }
             }
           }
@@ -50,6 +50,13 @@ fn generator_parses_decoded_static_shapes() {
                   "modulation": "60",
                   "critChance": "0.1",
                   "critModifier": "1.5"
+                }
+              },
+              "3": {
+                "tier": 3,
+                "statModifiers": {
+                  "66": "1000",
+                  "67": "100"
                 }
               }
             }
@@ -152,6 +159,7 @@ fn generator_parses_decoded_static_shapes() {
     assert_eq!(tier.shield_piercing, 6.0);
     assert_eq!(tier.crit_chance, 0.2);
     assert_eq!(tier.crit_modifier, 1.7);
+    assert!(!catalog.ship_tier_modifiers["hull-1"].contains_key("3"));
 
     let effects = &catalog.modifier_effects["bonus-1"];
     assert_eq!(effects[0].modifier_code, "61");

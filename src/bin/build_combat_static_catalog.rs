@@ -187,7 +187,10 @@ fn collect_hulls(value: &Value, stats: &mut GenerationStats) -> BTreeMap<String,
                         "componentIds",
                         "components",
                     ],
-                ),
+                )
+                .into_iter()
+                .filter(|component_id| is_real_component_id(component_id))
+                .collect(),
             },
         );
     }
@@ -278,11 +281,14 @@ fn collect_ship_tiers(
                     stats.malformed_tiers += 1;
                     continue;
                 };
-                catalog
-                    .ship_tier_modifiers
-                    .entry(hull_id.to_string())
-                    .or_default()
-                    .insert(tier.to_string(), stats_from_codes(stat_modifiers));
+                let mapped_stats = stats_from_codes(stat_modifiers);
+                if !mapped_stats.is_zero() {
+                    catalog
+                        .ship_tier_modifiers
+                        .entry(hull_id.to_string())
+                        .or_default()
+                        .insert(tier.to_string(), mapped_stats);
+                }
             }
         }
 
@@ -492,6 +498,23 @@ fn stats_from_codes(stat_modifiers: &serde_json::Map<String, Value>) -> CompactB
     stats
 }
 
+impl CompactBaseStats {
+    fn is_zero(&self) -> bool {
+        self.hull_hp == 0.0
+            && self.shield_hp == 0.0
+            && self.armor_plating == 0.0
+            && self.shield_absorption == 0.0
+            && self.shield_mitigation == 0.0
+            && self.dodge == 0.0
+            && self.accuracy == 0.0
+            && self.armor_piercing == 0.0
+            && self.shield_piercing == 0.0
+            && self.hull_piercing == 0.0
+            && self.crit_chance == 0.0
+            && self.crit_modifier == 0.0
+    }
+}
+
 fn weapon_stats(id: &str, name: &str, value: &Value) -> Option<CompactWeapon> {
     value
         .get("weaponSpec")
@@ -620,6 +643,10 @@ fn infer_component_type(component: &Value) -> &'static str {
     } else {
         "COMPONENTTYPE_UNKNOWN"
     }
+}
+
+fn is_real_component_id(component_id: &str) -> bool {
+    component_id != "-1" && !component_id.is_empty()
 }
 
 fn number_value(value: &Value) -> Option<f64> {

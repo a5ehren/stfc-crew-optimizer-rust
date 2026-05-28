@@ -183,6 +183,9 @@ impl CombatStaticCatalog {
         let mut components = Vec::with_capacity(selected_component_ids.len());
         let mut weapons = Vec::new();
         for component_id in selected_component_ids {
+            if component_id == "-1" || component_id.is_empty() {
+                continue;
+            }
             let component = self.components.get(component_id).cloned().ok_or_else(|| {
                 CombatStaticCatalogError::MissingComponent(component_id.to_string())
             })?;
