@@ -1,0 +1,539 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Debug, Clone, Serialize)]
+struct CompactCombatCatalog {
+    build_label: String,
+    hulls: BTreeMap<String, CompactHull>,
+    components: BTreeMap<String, CompactComponent>,
+    ship_tier_modifiers: BTreeMap<String, BTreeMap<String, CompactBaseStats>>,
+    modifier_effects: BTreeMap<String, Vec<CompactEffect>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CompactHull {
+    id: String,
+    name: String,
+    hull_type: String,
+    default_component_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CompactComponent {
+    id: String,
+    name: String,
+    component_type: String,
+    #[serde(flatten)]
+    stats: CompactBaseStats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weapon: Option<CompactWeapon>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+struct CompactBaseStats {
+    hull_hp: f64,
+    shield_hp: f64,
+    armor_plating: f64,
+    shield_absorption: f64,
+    shield_mitigation: f64,
+    dodge: f64,
+    accuracy: f64,
+    armor_piercing: f64,
+    shield_piercing: f64,
+    hull_piercing: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CompactWeapon {
+    id: String,
+    name: String,
+    minimum_damage: f64,
+    maximum_damage: f64,
+    shots: f64,
+    warm_up: i64,
+    cooldown: i64,
+    accuracy: f64,
+    penetration: f64,
+    modulation: f64,
+    crit_chance: f64,
+    crit_modifier: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CompactEffect {
+    source_id: String,
+    source_name: String,
+    modifier_code: String,
+    modifier_label: String,
+    op: String,
+    values: Vec<f64>,
+    show_percentage: bool,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let decoded_dir = PathBuf::from(
+        args.next()
+            .expect("usage: build_combat_static_catalog <decoded-static-dir> <out-json>"),
+    );
+    let out_path = PathBuf::from(
+        args.next()
+            .expect("usage: build_combat_static_catalog <decoded-static-dir> <out-json>"),
+    );
+
+    let hull_specs = read_json(&decoded_dir.join("HullSpecs.json"))?;
+    let component_specs = read_json(&decoded_dir.join("ComponentSpecs.json"))?;
+
+    let mut stats = GenerationStats::default();
+    let mut catalog = CompactCombatCatalog {
+        build_label: "decoded-static-combat-v1".to_string(),
+        hulls: collect_hulls(&hull_specs, &mut stats),
+        components: collect_components(&component_specs, &mut stats),
+        ship_tier_modifiers: BTreeMap::new(),
+        modifier_effects: BTreeMap::new(),
+    };
+
+    if let Some(ship_tiers) = read_optional_json(&decoded_dir.join("ShipTierSpecs.json"))? {
+        collect_ship_tiers(&mut catalog, &ship_tiers, &mut stats);
+    }
+
+    for file_name in [
+        "ResearchSpecs.json",
+        "StarbaseBuffs.json",
+        "ForbiddenTechBuffs.json",
+        "ShipBonusBuffSpecs.json",
+        "ShipLevelUpBonusBuffsSpecs.json",
+    ] {
+        if let Some(value) = read_optional_json(&decoded_dir.join(file_name))? {
+            collect_effect_table(&mut catalog, &value, &mut stats);
+        }
+    }
+
+    let json = serde_json::to_string(&catalog)?;
+    std::fs::write(out_path, json)?;
+    stats.print_summary(&catalog);
+    Ok(())
+}
+
+fn read_json(path: &Path) -> Result<Value, Box<dyn std::error::Error>> {
+    let bytes = std::fs::read(path)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn read_optional_json(path: &Path) -> Result<Option<Value>, Box<dyn std::error::Error>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    read_json(path).map(Some)
+}
+
+#[derive(Debug, Default)]
+struct GenerationStats {
+    malformed_hulls: usize,
+    malformed_components: usize,
+    malformed_tiers: usize,
+    malformed_effects: usize,
+    malformed_value_entries: usize,
+}
+
+impl GenerationStats {
+    fn print_summary(&self, catalog: &CompactCombatCatalog) {
+        eprintln!(
+            "combat static catalog: hulls={} components={} ship_tier_modifiers={} modifier_effects={} \
+             skipped(malformed_hulls={}, malformed_components={}, malformed_tiers={}, malformed_effects={}, malformed_value_entries={})",
+            catalog.hulls.len(),
+            catalog.components.len(),
+            catalog
+                .ship_tier_modifiers
+                .values()
+                .map(BTreeMap::len)
+                .sum::<usize>(),
+            catalog.modifier_effects.len(),
+            self.malformed_hulls,
+            self.malformed_components,
+            self.malformed_tiers,
+            self.malformed_effects,
+            self.malformed_value_entries,
+        );
+    }
+}
+
+fn collect_hulls(value: &Value, stats: &mut GenerationStats) -> BTreeMap<String, CompactHull> {
+    let mut hulls = BTreeMap::new();
+    for (fallback_id, hull) in collection_entries(value, &["hulls", "hullSpecs", "HullSpecs"]) {
+        let Some(id) = string_field(hull, &["id", "hullId", "specId"]).or(fallback_id) else {
+            stats.malformed_hulls += 1;
+            continue;
+        };
+        let hull_type =
+            string_field(hull, &["hull_type", "hullType", "type"]).unwrap_or("HULLTYPE_UNKNOWN");
+        hulls.insert(
+            id.to_string(),
+            CompactHull {
+                id: id.to_string(),
+                name: source_name(hull, id),
+                hull_type: hull_type.to_string(),
+                default_component_ids: string_array_field(
+                    hull,
+                    &[
+                        "default_component_ids",
+                        "defaultComponentIds",
+                        "componentIds",
+                        "components",
+                    ],
+                ),
+            },
+        );
+    }
+    hulls
+}
+
+fn collect_components(
+    value: &Value,
+    stats: &mut GenerationStats,
+) -> BTreeMap<String, CompactComponent> {
+    let mut components = BTreeMap::new();
+    for (fallback_id, component) in collection_entries(
+        value,
+        &[
+            "components",
+            "componentSpecs",
+            "ComponentSpecs",
+            "shipComponents",
+        ],
+    ) {
+        let Some(id) = string_field(component, &["id", "componentId", "specId"]).or(fallback_id)
+        else {
+            stats.malformed_components += 1;
+            continue;
+        };
+        let component_type = string_field(
+            component,
+            &["component_type", "componentType", "type", "componentClass"],
+        )
+        .unwrap_or("COMPONENTTYPE_UNKNOWN");
+        let name = source_name(component, id);
+        let stats_row = base_stats(component);
+        let weapon = is_weapon_type(component_type)
+            .then(|| weapon_stats(id, &name, component))
+            .flatten()
+            .or_else(|| {
+                nested_value(component, &["weapon", "weaponStats"])
+                    .map(|weapon| weapon_from_value(id, &name, weapon))
+            });
+
+        components.insert(
+            id.to_string(),
+            CompactComponent {
+                id: id.to_string(),
+                name,
+                component_type: component_type.to_string(),
+                stats: stats_row,
+                weapon,
+            },
+        );
+    }
+    components
+}
+
+fn collect_ship_tiers(
+    catalog: &mut CompactCombatCatalog,
+    value: &Value,
+    stats: &mut GenerationStats,
+) {
+    for (fallback_id, tier_row) in collection_entries(
+        value,
+        &["shipTierSpecs", "ShipTierSpecs", "shipTiers", "tiers"],
+    ) {
+        let Some(hull_id) =
+            string_field(tier_row, &["hullId", "shipId", "shipSpecId", "id"]).or(fallback_id)
+        else {
+            stats.malformed_tiers += 1;
+            continue;
+        };
+
+        if let Some(tier_object) = tier_row.as_object() {
+            for (tier, tier_value) in tier_object {
+                if tier.parse::<i64>().is_ok() && tier_value.is_object() {
+                    catalog
+                        .ship_tier_modifiers
+                        .entry(hull_id.to_string())
+                        .or_default()
+                        .insert(tier.to_string(), base_stats(tier_value));
+                }
+            }
+        }
+
+        if let Some(tiers) = tier_row.get("tiers").and_then(Value::as_array) {
+            for tier in tiers {
+                let Some(tier_id) = integer_field(tier, &["tier", "tierId", "level"]) else {
+                    stats.malformed_tiers += 1;
+                    continue;
+                };
+                catalog
+                    .ship_tier_modifiers
+                    .entry(hull_id.to_string())
+                    .or_default()
+                    .insert(tier_id.to_string(), base_stats(tier));
+            }
+        } else if let Some(tier_id) = integer_field(tier_row, &["tier", "tierId", "level"]) {
+            catalog
+                .ship_tier_modifiers
+                .entry(hull_id.to_string())
+                .or_default()
+                .insert(tier_id.to_string(), base_stats(tier_row));
+        }
+    }
+}
+
+fn collect_effect_table(
+    catalog: &mut CompactCombatCatalog,
+    value: &Value,
+    stats: &mut GenerationStats,
+) {
+    let effect_lookup = effect_lookup(value);
+    for (fallback_id, source) in collection_entries(
+        value,
+        &[
+            "researchProjects",
+            "starbaseBuffsSpecs",
+            "forbiddenTechBuffsSpecs",
+            "shipBonusBuffSpecs",
+            "shipLevelUpBonusBuffsSpecs",
+            "buffs",
+            "effects",
+        ],
+    ) {
+        let Some(source_id) = string_field(source, &["id", "buffId", "effectId"]).or(fallback_id)
+        else {
+            stats.malformed_effects += 1;
+            continue;
+        };
+        let source_name = source_name(source, source_id);
+        let mut rows = Vec::new();
+        if let Some(effect_ids) =
+            string_array_field_opt(source, &["buffEffectsIds", "effectIds", "effectsIds"])
+        {
+            for effect_id in effect_ids {
+                let Some(effect) = effect_lookup.get(effect_id.as_str()) else {
+                    continue;
+                };
+                if let Some(row) = compact_effect(source_id, &source_name, effect, stats) {
+                    rows.push(row);
+                }
+            }
+        } else if let Some(row) = compact_effect(source_id, &source_name, source, stats) {
+            rows.push(row);
+        }
+
+        if !rows.is_empty() {
+            catalog
+                .modifier_effects
+                .entry(source_id.to_string())
+                .or_default()
+                .extend(rows);
+        }
+    }
+}
+
+fn effect_lookup(value: &Value) -> BTreeMap<String, &Value> {
+    let mut lookup = BTreeMap::new();
+    for (fallback_id, effect) in collection_entries(
+        value,
+        &[
+            "researchEffects",
+            "starbaseBuffsSpecs",
+            "forbiddenTechBuffsSpecs",
+            "shipBonusBuffSpecs",
+            "shipLevelUpBonusBuffsSpecs",
+            "buffs",
+            "effects",
+        ],
+    ) {
+        if let Some(id) = string_field(effect, &["id", "buffId", "effectId"]).or(fallback_id) {
+            lookup.insert(id.to_string(), effect);
+        }
+    }
+    lookup
+}
+
+fn compact_effect(
+    source_id: &str,
+    source_name: &str,
+    effect: &Value,
+    stats: &mut GenerationStats,
+) -> Option<CompactEffect> {
+    let Some(modifier_code) = string_field(effect, &["modifierCode", "modifier_code", "modifier"])
+    else {
+        stats.malformed_effects += 1;
+        return None;
+    };
+    let Some(value_entries) = nested_value(
+        effect,
+        &["rankedBuffValues", "rankedValues", "values", "buffValues"],
+    )
+    .and_then(Value::as_array) else {
+        stats.malformed_effects += 1;
+        return None;
+    };
+    let values = numeric_values(value_entries, stats)?;
+
+    Some(CompactEffect {
+        source_id: source_id.to_string(),
+        source_name: source_name.to_string(),
+        modifier_code: modifier_code.to_string(),
+        modifier_label: format!("Modifier {modifier_code}"),
+        op: string_field(effect, &["op", "operation"])
+            .unwrap_or("BUFFOPERATION_UNKNOWN")
+            .to_string(),
+        values,
+        show_percentage: bool_field(effect, &["showPercentage", "show_percentage"])
+            .unwrap_or(false),
+    })
+}
+
+fn collection_entries<'a>(value: &'a Value, names: &[&str]) -> Vec<(Option<&'a str>, &'a Value)> {
+    let collection = names
+        .iter()
+        .find_map(|name| value.get(*name))
+        .unwrap_or(value);
+
+    if let Some(object) = collection.as_object() {
+        object
+            .iter()
+            .map(|(key, value)| (Some(key.as_str()), value))
+            .collect()
+    } else if let Some(array) = collection.as_array() {
+        array.iter().map(|value| (None, value)).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn base_stats(value: &Value) -> CompactBaseStats {
+    CompactBaseStats {
+        hull_hp: number_field(value, &["hull_hp", "hullHp", "health", "hitpoints"]),
+        shield_hp: number_field(value, &["shield_hp", "shieldHp", "shieldHealth"]),
+        armor_plating: number_field(value, &["armor_plating", "armorPlating", "armor"]),
+        shield_absorption: number_field(
+            value,
+            &["shield_absorption", "shieldAbsorption", "shieldDeflection"],
+        ),
+        shield_mitigation: number_field(value, &["shield_mitigation", "shieldMitigation"]),
+        dodge: number_field(value, &["dodge", "impulseDodge"]),
+        accuracy: number_field(value, &["accuracy"]),
+        armor_piercing: number_field(value, &["armor_piercing", "armorPiercing", "penetration"]),
+        shield_piercing: number_field(value, &["shield_piercing", "shieldPiercing", "modulation"]),
+        hull_piercing: number_field(value, &["hull_piercing", "hullPiercing"]),
+    }
+}
+
+fn weapon_stats(id: &str, name: &str, value: &Value) -> Option<CompactWeapon> {
+    nested_value(value, &["weapon", "weaponStats"])
+        .map(|weapon| weapon_from_value(id, name, weapon))
+        .or_else(|| {
+            (number_field(value, &["minimum_damage", "minimumDamage", "minDamage"]) > 0.0
+                || number_field(value, &["maximum_damage", "maximumDamage", "maxDamage"]) > 0.0)
+                .then(|| weapon_from_value(id, name, value))
+        })
+}
+
+fn weapon_from_value(id: &str, name: &str, value: &Value) -> CompactWeapon {
+    CompactWeapon {
+        id: id.to_string(),
+        name: name.to_string(),
+        minimum_damage: number_field(value, &["minimum_damage", "minimumDamage", "minDamage"]),
+        maximum_damage: number_field(value, &["maximum_damage", "maximumDamage", "maxDamage"]),
+        shots: number_field(value, &["shots", "shotCount"]),
+        warm_up: integer_field(value, &["warm_up", "warmUp", "warmup"]).unwrap_or_default(),
+        cooldown: integer_field(value, &["cooldown", "coolDown"]).unwrap_or_default(),
+        accuracy: number_field(value, &["accuracy"]),
+        penetration: number_field(value, &["penetration", "armorPiercing"]),
+        modulation: number_field(value, &["modulation", "shieldPiercing"]),
+        crit_chance: number_field(value, &["crit_chance", "critChance"]),
+        crit_modifier: number_field(value, &["crit_modifier", "critModifier"]),
+    }
+}
+
+fn numeric_values(values: &[Value], stats: &mut GenerationStats) -> Option<Vec<f64>> {
+    let mut parsed = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(number) = value.as_f64() else {
+            stats.malformed_value_entries += 1;
+            stats.malformed_effects += 1;
+            return None;
+        };
+        parsed.push(number);
+    }
+    Some(parsed)
+}
+
+fn source_name(value: &Value, fallback_id: &str) -> String {
+    string_field(value, &["name", "displayName"])
+        .map(ToString::to_string)
+        .or_else(|| {
+            value
+                .pointer("/idRefs/locaId")
+                .and_then(Value::as_str)
+                .map(|loca| format!("loca:{loca}"))
+        })
+        .unwrap_or_else(|| format!("id:{fallback_id}"))
+}
+
+fn string_array_field(value: &Value, names: &[&str]) -> Vec<String> {
+    string_array_field_opt(value, names).unwrap_or_default()
+}
+
+fn string_array_field_opt(value: &Value, names: &[&str]) -> Option<Vec<String>> {
+    nested_value(value, names).and_then(|field| {
+        field.as_array().map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.as_str().map(ToString::to_string).or_else(|| {
+                        string_field(item, &["id", "componentId"]).map(ToString::to_string)
+                    })
+                })
+                .collect()
+        })
+    })
+}
+
+fn string_field<'a>(value: &'a Value, names: &[&str]) -> Option<&'a str> {
+    nested_value(value, names).and_then(Value::as_str)
+}
+
+fn bool_field(value: &Value, names: &[&str]) -> Option<bool> {
+    nested_value(value, names).and_then(Value::as_bool)
+}
+
+fn number_field(value: &Value, names: &[&str]) -> f64 {
+    names
+        .iter()
+        .find_map(|name| nested_value(value, &[*name]).and_then(Value::as_f64))
+        .or_else(|| {
+            value.get("attributes").and_then(|attributes| {
+                names
+                    .iter()
+                    .find_map(|name| nested_value(attributes, &[*name]).and_then(Value::as_f64))
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn integer_field(value: &Value, names: &[&str]) -> Option<i64> {
+    names
+        .iter()
+        .find_map(|name| nested_value(value, &[*name]).and_then(Value::as_i64))
+}
+
+fn nested_value<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Value> {
+    names.iter().find_map(|name| value.get(*name))
+}
+
+fn is_weapon_type(component_type: &str) -> bool {
+    component_type == "COMPONENTTYPE_WEAPON"
+}
