@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+const EMBEDDED_COMBAT_CATALOG: &str = include_str!("../static_catalog/combat.compact.json");
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatStaticCatalog {
     pub build_label: String,
@@ -157,6 +159,10 @@ pub enum CombatStaticCatalogError {
 }
 
 impl CombatStaticCatalog {
+    pub fn embedded() -> Result<Self, CombatStaticCatalogError> {
+        Self::from_json(EMBEDDED_COMBAT_CATALOG)
+    }
+
     pub fn from_json(json: &str) -> Result<Self, CombatStaticCatalogError> {
         Ok(serde_json::from_str(json)?)
     }

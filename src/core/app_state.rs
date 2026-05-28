@@ -138,7 +138,7 @@ impl AppHandle {
     }
 
     fn combat_catalog(&self) -> Option<CombatStaticCatalog> {
-        None
+        CombatStaticCatalog::embedded().ok()
     }
 }
 

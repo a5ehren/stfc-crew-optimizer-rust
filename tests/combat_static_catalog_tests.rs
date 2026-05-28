@@ -206,6 +206,15 @@ fn reports_missing_static_ship_inputs() {
     assert_eq!(err.to_string(), "missing static hull missing-hull");
 }
 
+#[test]
+fn loads_embedded_combat_catalog() {
+    let catalog = CombatStaticCatalog::embedded().expect("embedded combat catalog parses");
+
+    assert!(!catalog.build_label.is_empty());
+    assert!(!catalog.hulls.is_empty());
+    assert!(!catalog.components.is_empty());
+}
+
 const FIXTURE: &str = r#"{
   "build_label": "combat-fixture",
   "hulls": {
