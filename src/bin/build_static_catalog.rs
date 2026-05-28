@@ -131,10 +131,11 @@ fn add_hostile_targets_from_decoded(
     let hull_specs = required_object(&hull_specs, "HullSpecs.json", "hullSpecs")?;
     let component_specs =
         required_object(&component_specs, "ComponentSpecs.json", "componentSpecs")?;
+    let localization = load_localization_index(decoded_dir)?;
 
     let mut targets = hull_specs
         .values()
-        .filter_map(|hull| target_from_hull(hull, component_specs, stats))
+        .filter_map(|hull| target_from_hull(hull, component_specs, &localization, stats))
         .collect::<Vec<_>>();
     targets.sort_by(|a, b| {
         a.family_name
@@ -149,7 +150,7 @@ fn add_hostile_targets_from_decoded(
 
     let mut ships = hull_specs
         .values()
-        .filter_map(|hull| ship_from_hull(hull, component_specs))
+        .filter_map(|hull| ship_from_hull(hull, component_specs, &localization))
         .collect::<Vec<_>>();
     ships.sort_by(|a, b| {
         a.display_name
@@ -209,6 +210,54 @@ fn read_optional_object(
     Ok(required_object(&root, file_name, key)?.clone())
 }
 
+fn load_localization_index(
+    decoded_dir: &Path,
+) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
+    let path = decoded_dir.join("LocalizationCacheData.json");
+    if !path.exists() {
+        return Ok(fallback_localization_index());
+    }
+
+    let data = read_json(&path)?;
+    let mut translations = fallback_localization_index();
+    let Some(categories) = data.get("categories").and_then(Value::as_object) else {
+        return Ok(translations);
+    };
+
+    for category in categories.values() {
+        let Some(category_translations) = category.get("translations").and_then(Value::as_object)
+        else {
+            continue;
+        };
+        for (translation_key, translation) in category_translations {
+            let Some(text) = translation.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let key =
+                scalar_string(translation.get("key")).unwrap_or_else(|| translation_key.clone());
+            if !text.trim().is_empty() {
+                translations.insert(key, text.trim().to_string());
+            }
+        }
+    }
+
+    Ok(translations)
+}
+
+fn fallback_localization_index() -> BTreeMap<String, String> {
+    [
+        ("70", "Hijacked D3"),
+        ("71", "Hijacked Mayflower"),
+        ("72", "Hijacked Legionary"),
+        ("78050", "Hijacked Mayflower"),
+        ("78051", "Hijacked D3"),
+        ("78052", "Hijacked Legionary"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect()
+}
+
 fn apply_optimizer_overlay(
     catalog: &mut CompactCatalog,
     decoded_dir: &Path,
@@ -231,6 +280,7 @@ fn apply_optimizer_overlay(
 fn target_from_hull(
     hull: &Value,
     component_specs: &Map<String, Value>,
+    localization: &BTreeMap<String, String>,
     stats: &mut GenerationStats,
 ) -> Option<TargetSpec> {
     let id = scalar_string(hull.get("id")).or_else(|| scalar_string(hull.get("idStr")))?;
@@ -253,7 +303,8 @@ fn target_from_hull(
         .and_then(Value::as_str)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(id_str);
-    let family_name = target_family_name(raw_name, id_str);
+    let family_name = localized_hull_name(hull, localization)
+        .unwrap_or_else(|| target_family_name(raw_name, id_str));
     let target_class = target_class(hull, id_str);
     let ship_slots = if target_class == "armada" { 3 } else { 1 };
     let hull_type = hull_type(hull, id_str);
@@ -296,7 +347,11 @@ fn target_from_hull(
     })
 }
 
-fn ship_from_hull(hull: &Value, component_specs: &Map<String, Value>) -> Option<ShipSpec> {
+fn ship_from_hull(
+    hull: &Value,
+    component_specs: &Map<String, Value>,
+    localization: &BTreeMap<String, String>,
+) -> Option<ShipSpec> {
     let id = scalar_string(hull.get("id")).or_else(|| scalar_string(hull.get("idStr")))?;
     let id_str = hull
         .get("idStr")
@@ -325,7 +380,8 @@ fn ship_from_hull(hull: &Value, component_specs: &Map<String, Value>) -> Option<
 
     Some(ShipSpec {
         id: id.clone(),
-        display_name: ship_display_name(raw_name, id_str),
+        display_name: localized_hull_name(hull, localization)
+            .unwrap_or_else(|| ship_display_name(raw_name, id_str)),
         sync_hull_ids: vec![id.clone(), id_str.to_string()],
         hull_type,
         attack: nonzero_or(component_stats.attack, rating * 0.08),
@@ -549,6 +605,16 @@ fn faction_from_hull_name(id_str: &str) -> String {
     } else {
         String::new()
     }
+}
+
+fn localized_hull_name(hull: &Value, localization: &BTreeMap<String, String>) -> Option<String> {
+    let loca_id = hull
+        .pointer("/idRefs/locaId")
+        .and_then(|value| scalar_string(Some(value)))?;
+    localization
+        .get(&loca_id)
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.trim().is_empty())
 }
 
 fn target_family_name(raw_name: &str, id_str: &str) -> String {

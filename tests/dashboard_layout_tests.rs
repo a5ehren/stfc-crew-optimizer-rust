@@ -9,7 +9,7 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
         .expect("read input component");
 
     let sync_position = dashboard
-        .find("SyncDashboardPanel { model: current.clone() }")
+        .find("SyncDashboardPanel {")
         .expect("sync dashboard panel is rendered");
     let optimizer_position = dashboard
         .find("OptimizerPanel {")
@@ -21,6 +21,12 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains("CollapsibleContent { class: \"sync-dashboard-content\""));
     assert!(dashboard.contains("Button {"));
     assert!(dashboard.contains("Input {"));
+    assert!(
+        dashboard.contains("use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};")
+    );
+    assert!(dashboard.contains("let translator = Translator::new(language());"));
+    assert!(dashboard.contains("LanguageSelector { language }"));
+    assert!(dashboard.contains("class: \"language-select\""));
     assert!(dashboard.contains(
         "use crate::components::select::{Select, SelectGroup, SelectGroupLabel, SelectOption};"
     ));
@@ -45,6 +51,9 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(!dashboard.contains("button {\n                    class: \"refresh-button\""));
     assert!(css.contains(".optimizer-layout"));
     assert!(css.contains("grid-template-columns: minmax(320px, 380px) minmax(640px, 1fr);"));
+    assert!(css.contains(".header-actions"));
+    assert!(css.contains(".language-control"));
+    assert!(css.contains(".dashboard-shell .language-select"));
     assert!(css.contains(".dashboard-shell .target-search"));
     assert!(css.contains(".target-level-control"));
     assert!(css.contains(".dashboard-shell .target-level-select"));
@@ -72,6 +81,9 @@ fn app_imports_upstream_component_module_and_theme() {
     let main_rs = std::fs::read_to_string(manifest_dir.join("src/main.rs")).expect("read main");
 
     assert!(main_rs.contains("mod components;"));
+    assert!(main_rs.contains("use stfc_crew_optimizer_rust::i18n::Language;"));
+    assert!(main_rs.contains("let language = use_signal(|| Language::English);"));
+    assert!(main_rs.contains("use_context_provider(move || language);"));
     assert!(main_rs.contains("const DX_COMPONENTS_THEME: Asset"));
     assert!(main_rs.contains("href: DX_COMPONENTS_THEME"));
 }

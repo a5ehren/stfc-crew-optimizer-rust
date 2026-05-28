@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
 use stfc_crew_optimizer_rust::core::receiver::spawn_receiver;
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
+use stfc_crew_optimizer_rust::i18n::Language;
 
 use views::Dashboard;
 
@@ -69,7 +70,9 @@ fn desktop_window_builder() -> WindowBuilder {
 #[component]
 fn App() -> Element {
     let app_handle = APP_HANDLE.get().expect("app handle initialized").clone();
+    let language = use_signal(|| Language::English);
     use_context_provider(move || app_handle.clone());
+    use_context_provider(move || language);
 
     rsx! {
         document::Link { rel: "icon", href: FAVICON }

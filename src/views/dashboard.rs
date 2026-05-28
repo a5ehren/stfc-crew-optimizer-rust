@@ -8,14 +8,13 @@ use crate::components::select::{Select, SelectGroup, SelectGroupLabel, SelectOpt
 use crate::components::toggle_group::{ToggleGroup, ToggleItem};
 use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::{AppHandle, DashboardModel};
-use stfc_crew_optimizer_rust::core::buff_summary::{
-    BuffSourceRow, BuffSummaryGroup, SourceCategory,
-};
+use stfc_crew_optimizer_rust::core::buff_summary::{BuffSourceRow, BuffSummaryGroup};
 use stfc_crew_optimizer_rust::core::optimizer::{
     CrewSet, Objective, OptimizationReport, OptimizationRequest, OptimizationResult,
 };
 use stfc_crew_optimizer_rust::core::player_profile::OwnedOfficer;
 use stfc_crew_optimizer_rust::core::static_catalog::TargetFamily;
+use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};
 
 const DASHBOARD_CSS: Asset = asset!("/assets/styling/dashboard.css");
 const CREW_ASSET_DIR: Asset = asset!("/assets/crew");
@@ -31,6 +30,13 @@ pub fn Dashboard() -> Element {
     let mut selected_family_id_signal = use_signal(|| None::<String>);
     let mut selected_target_id_signal = use_signal(|| None::<String>);
     let mut objective = use_signal(|| Objective::StandardLoot);
+    let language = use_context::<Signal<Language>>();
+    let translator = Translator::new(language());
+    let language_code = translator.language().code();
+    let app_title = translator.text(TextKey::AppTitle).to_string();
+    let app_subtitle = translator.text(TextKey::AppSubtitle).to_string();
+    let refresh_label = translator.text(TextKey::Refresh).to_string();
+    let last_error_label = translator.text(TextKey::LastError).to_string();
     let current = model();
     let query = target_query();
     let target_families = app.search_target_families(&query);
@@ -63,29 +69,35 @@ pub fn Dashboard() -> Element {
         document::Link { rel: "stylesheet", href: DASHBOARD_CSS }
 
         main { class: "dashboard-shell",
+            lang: "{language_code}",
+            "data-language": "{language_code}",
             header { class: "dashboard-header",
                 div { class: "dashboard-title",
-                    h1 { "STFC Crew Optimizer" }
-                    p { "PvE target search, crew scoring, and current sync state" }
+                    h1 { "{app_title}" }
+                    p { "{app_subtitle}" }
                 }
-                Button {
-                    class: "refresh-button",
-                    size: ButtonSize::Default,
-                    variant: ButtonVariant::Primary,
-                    onclick: move |_| model.set(app.dashboard()),
-                    "Refresh"
+                div { class: "header-actions",
+                    LanguageSelector { language }
+                    Button {
+                        class: "refresh-button",
+                        size: ButtonSize::Default,
+                        variant: ButtonVariant::Primary,
+                        onclick: move |_| model.set(app.dashboard()),
+                        "{refresh_label}"
+                    }
                 }
             }
 
             if let Some(error) = current.last_error.as_ref() {
                 div { class: "error-banner",
-                    strong { "Last error" }
+                    strong { "{last_error_label}" }
                     span { "{error}" }
                 }
             }
 
-            SyncDashboardPanel { model: current.clone() }
+            SyncDashboardPanel { model: current.clone(), translator }
             OptimizerPanel {
+                translator,
                 query,
                 target_families,
                 selected_family,
@@ -108,22 +120,61 @@ pub fn Dashboard() -> Element {
 }
 
 #[component]
-fn Overview(model: DashboardModel) -> Element {
+fn LanguageSelector(mut language: Signal<Language>) -> Element {
+    let selected = language();
+    let translator = Translator::new(selected);
+    let label = translator.text(TextKey::Language).to_string();
+    let options = Language::all()
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, language)| (index, language, language.label().to_string()))
+        .collect::<Vec<_>>();
+
+    rsx! {
+        div { class: "language-control",
+            span { class: "tile-label", "{label}" }
+            Select::<Language> {
+                class: "language-select",
+                default_value: Some(selected),
+                on_value_change: move |next: Option<Language>| {
+                    if let Some(next) = next {
+                        language.set(next);
+                    }
+                },
+                SelectGroup {
+                    SelectGroupLabel { "{label}" }
+                    for (index, option, option_label) in options {
+                        SelectOption::<Language> {
+                            index,
+                            value: option,
+                            text_value: option_label.clone(),
+                            "{option_label}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Overview(model: DashboardModel, translator: Translator) -> Element {
     let last_sync = model
         .last_sync_unix_ms
         .map(|value| value.to_string())
-        .unwrap_or_else(|| "No sync captured".to_string());
+        .unwrap_or_else(|| translator.text(TextKey::NoSyncCaptured).to_string());
     let total_rows = model.counts.iter().map(|(_, count)| count).sum::<usize>();
     let group_count = model.summary.groups.len();
 
     rsx! {
         section { class: "overview-grid",
-            MetadataTile { label: "Receiver URL".to_string(), value: model.receiver_url }
-            MetadataTile { label: "Snapshot Path".to_string(), value: model.snapshot_path }
-            MetadataTile { label: "Static Catalog".to_string(), value: model.catalog_label }
-            MetadataTile { label: "Last Sync".to_string(), value: last_sync }
-            StatTile { label: "Captured Rows".to_string(), value: total_rows.to_string() }
-            StatTile { label: "Buff Modifiers".to_string(), value: group_count.to_string() }
+            MetadataTile { label: translator.text(TextKey::ReceiverUrl).to_string(), value: model.receiver_url }
+            MetadataTile { label: translator.text(TextKey::SnapshotPath).to_string(), value: model.snapshot_path }
+            MetadataTile { label: translator.text(TextKey::StaticCatalog).to_string(), value: model.catalog_label }
+            MetadataTile { label: translator.text(TextKey::LastSync).to_string(), value: last_sync }
+            StatTile { label: translator.text(TextKey::CapturedRows).to_string(), value: total_rows.to_string() }
+            StatTile { label: translator.text(TextKey::BuffModifiers).to_string(), value: group_count.to_string() }
         }
     }
 }
@@ -149,40 +200,60 @@ fn StatTile(label: String, value: String) -> Element {
 }
 
 #[component]
-fn SyncDashboardPanel(model: DashboardModel) -> Element {
+fn SyncDashboardPanel(model: DashboardModel, translator: Translator) -> Element {
+    let title = translator.text(TextKey::SyncDashboard).to_string();
+    let subtitle = translator.text(TextKey::SyncDashboardSubtitle).to_string();
+
     rsx! {
         Collapsible { class: "sync-dashboard-panel", default_open: true,
             CollapsibleTrigger { class: "sync-dashboard-summary",
-                h2 { "Sync Dashboard" }
-                span { class: "summary-note", "latest capture and buff state" }
+                h2 { "{title}" }
+                span { class: "summary-note", "{subtitle}" }
             }
             CollapsibleContent { class: "sync-dashboard-content",
-                Overview { model: model.clone() }
+                Overview { model: model.clone(), translator }
                 CombatProjectionPanel {
+                    translator,
                     ready_ship_count: model.combat_ready_ship_count,
                     gap_count: model.combat_gap_count,
                     gaps: model.combat_gaps.clone(),
                 }
-                CountsPanel { counts: model.counts.clone() }
-                BuffSummaryPanel { groups: model.summary.groups.clone(), unresolved_sources: model.summary.unresolved_sources }
+                CountsPanel { counts: model.counts.clone(), translator }
+                BuffSummaryPanel {
+                    groups: model.summary.groups.clone(),
+                    unresolved_sources: model.summary.unresolved_sources,
+                    translator,
+                }
             }
         }
     }
 }
 
 #[component]
-fn CombatProjectionPanel(ready_ship_count: usize, gap_count: usize, gaps: Vec<String>) -> Element {
+fn CombatProjectionPanel(
+    translator: Translator,
+    ready_ship_count: usize,
+    gap_count: usize,
+    gaps: Vec<String>,
+) -> Element {
+    let title = translator.text(TextKey::CombatProjection).to_string();
+    let no_gaps = translator.text(TextKey::NoCombatGaps).to_string();
+    let gaps = gaps
+        .iter()
+        .map(|gap| translator.diagnostic(gap))
+        .collect::<Vec<_>>();
+
     rsx! {
         section { class: "panel",
             div { class: "panel-heading",
-                h2 { "Combat Projection" }
+                h2 { "{title}" }
             }
             div { class: "stat-grid",
-                MetadataTile { label: "Ready Ships".to_string(), value: ready_ship_count.to_string() }
-                MetadataTile { label: "Readiness Gaps".to_string(), value: gap_count.to_string() }
+                MetadataTile { label: translator.text(TextKey::ReadyShips).to_string(), value: ready_ship_count.to_string() }
+                MetadataTile { label: translator.text(TextKey::ReadinessGaps).to_string(), value: gap_count.to_string() }
             }
             if gaps.is_empty() {
-                p { class: "empty-state", "No combat projection gaps are available." }
+                p { class: "empty-state", "{no_gaps}" }
             } else {
                 ul { class: "detail-list",
                     for gap in gaps.iter() {
@@ -196,6 +267,7 @@ fn CombatProjectionPanel(ready_ship_count: usize, gap_count: usize, gaps: Vec<St
 
 #[component]
 fn OptimizerPanel(
+    translator: Translator,
     query: String,
     target_families: Vec<TargetFamily>,
     selected_family: Option<TargetFamily>,
@@ -208,27 +280,36 @@ fn OptimizerPanel(
     on_select_target: EventHandler<String>,
     on_objective: EventHandler<Objective>,
 ) -> Element {
+    let target_search_title = translator.text(TextKey::TargetSearch).to_string();
+    let target_matches = translator.target_matches(target_families.len());
+    let target_search_placeholder = translator.text(TextKey::SearchByInGameName).to_string();
+    let no_targets = translator.text(TextKey::NoMatchingTargets).to_string();
+    let optimizer_title = translator.text(TextKey::CrewOptimizer).to_string();
+    let objective_summary = translator.objective_label(objective).to_string();
+    let select_target = translator.text(TextKey::SelectTarget).to_string();
+
     rsx! {
         section { class: "optimizer-layout",
             div { class: "target-pane panel",
                 div { class: "panel-heading",
-                    h2 { "Target Search" }
-                    span { class: "summary-note", "{target_families.len()} matches" }
+                    h2 { "{target_search_title}" }
+                    span { class: "summary-note", "{target_matches}" }
                 }
                 Input {
                     class: "target-search",
                     r#type: "search",
-                    placeholder: "Search by in-game name",
+                    placeholder: "{target_search_placeholder}",
                     value: "{query}",
                     oninput: move |event: FormEvent| on_query.call(event.value()),
                 }
 
                 if target_families.is_empty() {
-                    p { class: "empty-state", "No matching targets in the compiled catalog." }
+                    p { class: "empty-state", "{no_targets}" }
                 } else {
                     div { class: "target-list",
                         for family in target_families.iter() {
                             TargetFamilyRow {
+                                translator,
                                 family: family.clone(),
                                 selected: selected_family_id.as_deref() == Some(family.id.as_str()),
                                 on_select: on_select_family,
@@ -239,6 +320,7 @@ fn OptimizerPanel(
 
                 if let Some(family) = selected_family {
                     TargetLevelSelector {
+                        translator,
                         family,
                         selected_target_id,
                         on_select_target,
@@ -248,14 +330,14 @@ fn OptimizerPanel(
 
             div { class: "results-pane panel",
                 div { class: "panel-heading",
-                    h2 { "Crew Optimizer" }
-                    span { class: "summary-note", "{objective_label(objective)}" }
+                    h2 { "{optimizer_title}" }
+                    span { class: "summary-note", "{objective_summary}" }
                 }
-                ObjectiveSelector { objective, on_objective }
+                ObjectiveSelector { translator, objective, on_objective }
 
                 match report {
-                    Some(report) => rsx! { OptimizerResults { report } },
-                    None => rsx! { p { class: "empty-state", "Select a target to run an optimization." } },
+                    Some(report) => rsx! { OptimizerResults { report, translator } },
+                    None => rsx! { p { class: "empty-state", "{select_target}" } },
                 }
             }
         }
@@ -264,6 +346,7 @@ fn OptimizerPanel(
 
 #[component]
 fn TargetFamilyRow(
+    translator: Translator,
     family: TargetFamily,
     selected: bool,
     on_select: EventHandler<String>,
@@ -275,7 +358,7 @@ fn TargetFamilyRow(
     };
     let family_id = family.id.clone();
     let portrait_path = family.portrait_path.as_deref().map(portrait_src);
-    let level_summary = level_summary(&family);
+    let level_summary = level_summary(&family, translator);
 
     rsx! {
         Button {
@@ -301,16 +384,31 @@ fn TargetFamilyRow(
 
 #[component]
 fn TargetLevelSelector(
+    translator: Translator,
     family: TargetFamily,
     selected_target_id: Option<String>,
     on_select_target: EventHandler<String>,
 ) -> Element {
     let selected =
         selected_target_id.or_else(|| family.levels.first().map(|level| level.target_id.clone()));
+    let label = translator.text(TextKey::HostileLevel).to_string();
+    let level_options = family
+        .levels
+        .iter()
+        .enumerate()
+        .map(|(index, level)| {
+            let label = if level.level == 0 {
+                level.label.clone()
+            } else {
+                translator.level_label(level.level)
+            };
+            (index, level.target_id.clone(), label)
+        })
+        .collect::<Vec<_>>();
 
     rsx! {
         div { class: "target-level-control",
-            span { class: "tile-label", "Hostile level" }
+            span { class: "tile-label", "{label}" }
             Select::<String> {
                 class: "target-level-select",
                 default_value: selected,
@@ -321,12 +419,12 @@ fn TargetLevelSelector(
                 },
                 SelectGroup {
                     SelectGroupLabel { "{family.display_name}" }
-                    for (index, level) in family.levels.iter().enumerate() {
+                    for (index, target_id, level_label) in level_options {
                         SelectOption::<String> {
                             index,
-                            value: level.target_id.clone(),
-                            text_value: "{level.label}",
-                            "{level.label}"
+                            value: target_id,
+                            text_value: level_label.clone(),
+                            "{level_label}"
                         }
                     }
                 }
@@ -336,7 +434,11 @@ fn TargetLevelSelector(
 }
 
 #[component]
-fn ObjectiveSelector(objective: Objective, on_objective: EventHandler<Objective>) -> Element {
+fn ObjectiveSelector(
+    translator: Translator,
+    objective: Objective,
+    on_objective: EventHandler<Objective>,
+) -> Element {
     let objectives = [
         Objective::StandardLoot,
         Objective::StandardLootPerKill,
@@ -345,6 +447,12 @@ fn ObjectiveSelector(objective: Objective, on_objective: EventHandler<Objective>
         Objective::KillsPerHull,
     ];
     let pressed = Some(HashSet::from([objective_index(objective)]));
+    let objective_options = objectives
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, objective)| (index, translator.objective_label(objective).to_string()))
+        .collect::<Vec<_>>();
 
     rsx! {
         ToggleGroup {
@@ -358,12 +466,12 @@ fn ObjectiveSelector(objective: Objective, on_objective: EventHandler<Objective>
                     }
                 }
             },
-            for (index, next) in objectives.into_iter().enumerate() {
+            for (index, label) in objective_options {
                 ToggleItem {
                     class: "objective-tab",
                     index,
-                    aria_label: objective_label(next),
-                    "{objective_label(next)}"
+                    aria_label: label.clone(),
+                    "{label}"
                 }
             }
         }
@@ -371,17 +479,29 @@ fn ObjectiveSelector(objective: Objective, on_objective: EventHandler<Objective>
 }
 
 #[component]
-fn OptimizerResults(report: OptimizationReport) -> Element {
+fn OptimizerResults(report: OptimizationReport, translator: Translator) -> Element {
     let target_name = report
         .target
         .as_ref()
         .map(|target| target.display_name.clone())
-        .unwrap_or_else(|| "Unknown target".to_string());
+        .unwrap_or_else(|| translator.text(TextKey::UnknownTarget).to_string());
     let target_portrait_path = report
         .target
         .as_ref()
         .and_then(|target| target.portrait_path.as_deref().map(portrait_src));
     let has_warnings = !report.warnings.is_empty() || !report.missing_inputs.is_empty();
+    let selected_target = translator.text(TextKey::SelectedTarget).to_string();
+    let no_results = translator.text(TextKey::NoViableCrewSets).to_string();
+    let warnings = report
+        .warnings
+        .iter()
+        .map(|warning| translator.diagnostic(warning))
+        .collect::<Vec<_>>();
+    let missing_inputs = report
+        .missing_inputs
+        .iter()
+        .map(|missing| translator.diagnostic(missing))
+        .collect::<Vec<_>>();
 
     rsx! {
         div { class: "optimizer-results",
@@ -396,28 +516,28 @@ fn OptimizerResults(report: OptimizationReport) -> Element {
                     div { class: "selected-target-portrait target-portrait-placeholder" }
                 }
                 div {
-                    span { class: "tile-label", "Selected target" }
+                    span { class: "tile-label", "{selected_target}" }
                     h3 { "{target_name}" }
                 }
             }
 
             if has_warnings {
                 div { class: "warning-list",
-                    for warning in report.warnings.iter() {
+                    for warning in warnings.iter() {
                         p { "{warning}" }
                     }
-                    for missing in report.missing_inputs.iter() {
+                    for missing in missing_inputs.iter() {
                         p { "{missing}" }
                     }
                 }
             }
 
             if report.results.is_empty() {
-                p { class: "empty-state", "No viable crew sets yet. Sync ship and officer data to improve coverage." }
+                p { class: "empty-state", "{no_results}" }
             } else {
                 div { class: "result-list",
                     for (index, result) in report.results.iter().enumerate() {
-                        ResultCard { rank: index + 1, result: result.clone() }
+                        ResultCard { rank: index + 1, result: result.clone(), objective: report.request.objective, translator }
                     }
                 }
             }
@@ -426,10 +546,18 @@ fn OptimizerResults(report: OptimizationReport) -> Element {
 }
 
 #[component]
-fn ResultCard(rank: usize, result: OptimizationResult) -> Element {
+fn ResultCard(
+    rank: usize,
+    result: OptimizationResult,
+    objective: Objective,
+    translator: Translator,
+) -> Element {
     let score = format_number(result.score);
     let hull_spent = format_number(result.projection.hull_spent_per_kill);
     let kills = format_number(result.projection.kills_per_hull);
+    let score_label = translator.objective_score_label(objective).to_string();
+    let hull_spent_label = translator.text(TextKey::HullSpent).to_string();
+    let kills_per_hull_label = translator.text(TextKey::KillsPerHullMetric).to_string();
     let side_officers = result
         .crew
         .officers
@@ -437,49 +565,59 @@ fn ResultCard(rank: usize, result: OptimizationResult) -> Element {
         .map(|officer| officer.display_name.as_str())
         .collect::<Vec<_>>()
         .join(" / ");
+    let crew_line = translator.crew_with(&side_officers);
+    let explanation = result
+        .explanation
+        .iter()
+        .map(|line| translator.diagnostic(line))
+        .collect::<Vec<_>>();
+    let confidence = translator.diagnostic(&result.confidence);
 
     rsx! {
         Card { class: "result-card",
             div { class: "result-rank", "#{rank}" }
             div { class: "result-main",
                 h3 { "{result.ship.spec.display_name}" }
-                CrewPortraitRow { crew: result.crew.clone() }
+                CrewPortraitRow { crew: result.crew.clone(), translator }
                 p { class: "crew-line",
                     strong { "{result.crew.captain.display_name}" }
-                    span { " with {side_officers}" }
+                    span { " {crew_line}" }
                 }
                 dl { class: "result-metrics",
                     div {
-                        dt { "{result.score_label}" }
+                        dt { "{score_label}" }
                         dd { "{score}" }
                     }
                     div {
-                        dt { "Hull spent" }
+                        dt { "{hull_spent_label}" }
                         dd { "{hull_spent}" }
                     }
                     div {
-                        dt { "Kills/hull" }
+                        dt { "{kills_per_hull_label}" }
                         dd { "{kills}" }
                     }
                 }
                 ul { class: "explanation-list",
-                    for line in result.explanation.iter() {
+                    for line in explanation.iter() {
                         li { "{line}" }
                     }
                 }
-                p { class: "confidence-note", "{result.confidence}" }
+                p { class: "confidence-note", "{confidence}" }
             }
         }
     }
 }
 
 #[component]
-fn CrewPortraitRow(crew: CrewSet) -> Element {
+fn CrewPortraitRow(crew: CrewSet, translator: Translator) -> Element {
+    let captain_label = translator.text(TextKey::Captain).to_string();
+    let officer_label = translator.text(TextKey::Officer).to_string();
+
     rsx! {
         div { class: "crew-portrait-row",
-            OfficerPortrait { officer: crew.captain.clone(), role: "Captain".to_string() }
+            OfficerPortrait { officer: crew.captain.clone(), role: captain_label }
             for officer in crew.officers.iter() {
-                OfficerPortrait { officer: officer.clone(), role: "Officer".to_string() }
+                OfficerPortrait { officer: officer.clone(), role: officer_label.clone() }
             }
         }
     }
@@ -512,22 +650,27 @@ fn OfficerPortrait(officer: OwnedOfficer, role: String) -> Element {
 }
 
 #[component]
-fn CountsPanel(counts: Vec<(String, usize)>) -> Element {
+fn CountsPanel(counts: Vec<(String, usize)>, translator: Translator) -> Element {
+    let title = translator.text(TextKey::CapturedSyncTypes).to_string();
+    let empty = translator.text(TextKey::NoSyncRows).to_string();
+    let sync_type = translator.text(TextKey::SyncType).to_string();
+    let rows = translator.text(TextKey::Rows).to_string();
+
     rsx! {
         section { class: "panel",
             div { class: "panel-heading",
-                h2 { "Captured Sync Types" }
+                h2 { "{title}" }
             }
 
             if counts.is_empty() {
-                p { class: "empty-state", "No sync rows have been captured yet." }
+                p { class: "empty-state", "{empty}" }
             } else {
                 div { class: "table-scroll",
                     table { class: "counts-table",
                         thead {
                             tr {
-                                th { "Sync type" }
-                                th { "Rows" }
+                                th { "{sync_type}" }
+                                th { "{rows}" }
                             }
                         }
                         tbody {
@@ -546,20 +689,28 @@ fn CountsPanel(counts: Vec<(String, usize)>) -> Element {
 }
 
 #[component]
-fn BuffSummaryPanel(groups: Vec<BuffSummaryGroup>, unresolved_sources: usize) -> Element {
+fn BuffSummaryPanel(
+    groups: Vec<BuffSummaryGroup>,
+    unresolved_sources: usize,
+    translator: Translator,
+) -> Element {
+    let title = translator.text(TextKey::BuffSummary).to_string();
+    let unresolved = translator.unresolved_sources(unresolved_sources);
+    let empty = translator.text(TextKey::NoBuffRows).to_string();
+
     rsx! {
         section { class: "panel",
             div { class: "panel-heading",
-                h2 { "Buff Summary" }
-                span { class: "summary-note", "{unresolved_sources} unresolved sources" }
+                h2 { "{title}" }
+                span { class: "summary-note", "{unresolved}" }
             }
 
             if groups.is_empty() {
-                p { class: "empty-state", "No building, research, global buff, or forbidden tech rows are available yet." }
+                p { class: "empty-state", "{empty}" }
             } else {
                 div { class: "buff-groups",
                     for group in groups.iter() {
-                        BuffGroup { group: group.clone() }
+                        BuffGroup { group: group.clone(), translator }
                     }
                 }
             }
@@ -568,8 +719,16 @@ fn BuffSummaryPanel(groups: Vec<BuffSummaryGroup>, unresolved_sources: usize) ->
 }
 
 #[component]
-fn BuffGroup(group: BuffSummaryGroup) -> Element {
+fn BuffGroup(group: BuffSummaryGroup, translator: Translator) -> Element {
     let total = format_number(group.known_total);
+    let known_total = translator.text(TextKey::KnownTotal).to_string();
+    let sources = translator.text(TextKey::Sources).to_string();
+    let unresolved = translator.text(TextKey::Unresolved).to_string();
+    let category = translator.text(TextKey::Category).to_string();
+    let source_label = translator.text(TextKey::Source).to_string();
+    let level = translator.text(TextKey::Level).to_string();
+    let value = translator.text(TextKey::Value).to_string();
+    let status = translator.text(TextKey::Status).to_string();
 
     rsx! {
         Card { class: "buff-group",
@@ -580,15 +739,15 @@ fn BuffGroup(group: BuffSummaryGroup) -> Element {
                 }
                 dl { class: "group-metrics",
                     div {
-                        dt { "Known total" }
+                        dt { "{known_total}" }
                         dd { "{total}" }
                     }
                     div {
-                        dt { "Sources" }
+                        dt { "{sources}" }
                         dd { "{group.source_count}" }
                     }
                     div {
-                        dt { "Unresolved" }
+                        dt { "{unresolved}" }
                         dd { "{group.unresolved_count}" }
                     }
                 }
@@ -598,16 +757,16 @@ fn BuffGroup(group: BuffSummaryGroup) -> Element {
                 table { class: "sources-table",
                     thead {
                         tr {
-                            th { "Category" }
-                            th { "Source" }
-                            th { "Level" }
-                            th { "Value" }
-                            th { "Status" }
+                            th { "{category}" }
+                            th { "{source_label}" }
+                            th { "{level}" }
+                            th { "{value}" }
+                            th { "{status}" }
                         }
                     }
                     tbody {
                         for source in group.sources.iter() {
-                            SourceRow { source: source.clone() }
+                            SourceRow { source: source.clone(), translator }
                         }
                     }
                 }
@@ -617,8 +776,8 @@ fn BuffGroup(group: BuffSummaryGroup) -> Element {
 }
 
 #[component]
-fn SourceRow(source: BuffSourceRow) -> Element {
-    let category = category_label(source.category);
+fn SourceRow(source: BuffSourceRow, translator: Translator) -> Element {
+    let category = translator.category_label(source.category).to_string();
     let level = source
         .level
         .map(|level| level.to_string())
@@ -630,7 +789,8 @@ fn SourceRow(source: BuffSourceRow) -> Element {
     let status = source
         .unresolved_reason
         .clone()
-        .unwrap_or_else(|| "resolved".to_string());
+        .map(|reason| translator.diagnostic(&reason))
+        .unwrap_or_else(|| translator.text(TextKey::Resolved).to_string());
 
     rsx! {
         tr {
@@ -643,16 +803,6 @@ fn SourceRow(source: BuffSourceRow) -> Element {
             td { "{value}" }
             td { "{status}" }
         }
-    }
-}
-
-fn category_label(category: SourceCategory) -> &'static str {
-    match category {
-        SourceCategory::Building => "Building",
-        SourceCategory::Research => "Research",
-        SourceCategory::GlobalBuff => "Global buff",
-        SourceCategory::ForbiddenTech => "Forbidden tech",
-        SourceCategory::Unknown => "Unknown",
     }
 }
 
@@ -696,28 +846,15 @@ fn portrait_src(path: &str) -> String {
     path.to_string()
 }
 
-fn level_summary(family: &TargetFamily) -> String {
+fn level_summary(family: &TargetFamily, translator: Translator) -> String {
     let descriptor = match (family.hull_type.as_str(), family.target_class.as_str()) {
         ("", target_class) => target_class.to_string(),
         ("unknown", target_class) => target_class.to_string(),
         (hull_type, target_class) => format!("{hull_type} {target_class}"),
     };
     match (family.levels.first(), family.levels.last()) {
-        (Some(first), Some(last)) if first.level != last.level => {
-            format!("Levels {}-{} {}", first.level, last.level, descriptor)
-        }
-        (Some(first), _) => format!("Level {} {}", first.level, descriptor),
+        (Some(first), Some(last)) => translator.level_summary(first.level, last.level, &descriptor),
         _ => descriptor,
-    }
-}
-
-fn objective_label(objective: Objective) -> &'static str {
-    match objective {
-        Objective::StandardLoot => "Standard loot / hull",
-        Objective::StandardLootPerKill => "Standard loot / kill",
-        Objective::ChestLoot => "Chest loot",
-        Objective::FactionReputation => "Faction reputation",
-        Objective::KillsPerHull => "Kills per hull",
     }
 }
 

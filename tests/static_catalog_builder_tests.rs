@@ -200,6 +200,82 @@ fn builder_generates_level_variants_from_hull_specs() {
     assert_eq!(catalog["officers"][0]["loot_bonus"], 0.5);
 }
 
+#[test]
+fn builder_uses_localized_hull_names_before_internal_tokens() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("LocalizationCacheData.json"),
+        json!({
+            "language": "en",
+            "categories": {
+                "1": {
+                    "info": {"name": "ships"},
+                    "translations": {
+                        "78100": {"key": "78100", "text": "Hijacked Mayflower"}
+                    }
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("HullSpecs.json"),
+        json!({
+            "hullSpecs": {
+                "1004214067": {
+                    "id": "1004214067",
+                    "idStr": "Hull_L26_Explorer_WOK_Core",
+                    "name": "Hull_L26_Explorer_WOK_Core",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "34", "locaId": "78100"},
+                    "componentDefaults": ["201", "202", "203", "204"]
+                },
+                "3376611577": {
+                    "id": "3376611577",
+                    "idStr": "Hull_G3_Explorer_Fed_FED_KID_Aug",
+                    "name": "FED_KID_Aug",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 4000.0,
+                    "idRefs": {"artId": "34", "locaId": "78100"},
+                    "componentDefaults": ["201", "202", "203", "204"]
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("ComponentSpecs.json"),
+        json!({
+            "componentSpecs": {
+                "201": {"id": "201", "weaponSpec": {"attack": {"minimumDamage": 100.0, "maximumDamage": 140.0, "shots": 2.0}}},
+                "202": {"id": "202", "armorSpec": {"hp": 1000.0, "plating": 25.0}},
+                "203": {"id": "203", "shieldSpec": {"hp": 1500.0, "absorption": 12.0}},
+                "204": {"id": "204", "impulseSpec": {"dodge": 18.0}}
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    assert_eq!(catalog["targets"][0]["family_name"], "Hijacked Mayflower");
+    assert_eq!(
+        catalog["targets"][0]["display_name"],
+        "Hijacked Mayflower 26"
+    );
+    assert_eq!(catalog["ships"][0]["display_name"], "Hijacked Mayflower");
+}
+
 fn write_base_static_files(decoded_dir: &std::path::Path) {
     write_json(
         decoded_dir.join("ResearchSpecs.json"),

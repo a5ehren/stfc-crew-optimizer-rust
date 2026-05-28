@@ -103,6 +103,10 @@ fn attaches_portrait_paths_from_manifest() {
         Some("/assets/hostile/5063.png")
     );
     assert_eq!(
+        catalog.targets[1].portrait_path.as_deref(),
+        Some("/assets/ship/1029262994.png")
+    );
+    assert_eq!(
         catalog.ships[0].portrait_path.as_deref(),
         Some("/assets/ship/1029262994.png")
     );
@@ -192,6 +196,11 @@ const PORTRAIT_FIXTURE: &str = r#"{
     "display_name": "Nausicaan 39",
     "class": "hostile",
     "portrait_art_id": "5063"
+  }, {
+    "id": "hostile-orion-1",
+    "display_name": "Orion 1",
+    "class": "hostile",
+    "portrait_art_id": "7"
   }],
   "ships": [{
     "id": "ship-test",

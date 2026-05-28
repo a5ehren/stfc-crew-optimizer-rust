@@ -314,8 +314,10 @@ impl StaticCatalog {
         let manifest = portrait_manifest();
         for target in &mut self.targets {
             if target.portrait_path.is_none() {
-                target.portrait_path =
-                    manifest.path_for("hostile", &target_portrait_candidates(target));
+                let candidates = target_portrait_candidates(target);
+                target.portrait_path = manifest
+                    .path_for("hostile", &candidates)
+                    .or_else(|| manifest.path_for("ship", &candidates));
             }
         }
         for ship in &mut self.ships {
