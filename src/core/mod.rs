@@ -4,6 +4,7 @@ pub mod combat_model;
 pub mod combat_static_catalog;
 pub mod optimizer;
 pub mod player_profile;
+pub mod projection_input;
 pub mod raw_snapshot;
 pub mod receiver;
 pub mod snapshot_store;
