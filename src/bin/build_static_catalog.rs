@@ -3,14 +3,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use stfc_crew_optimizer_rust::core::static_catalog::{OfficerSpec, ShipSpec, TargetSpec};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CompactCatalog {
     build_label: String,
+    game_data_version: String,
     research: BTreeMap<String, Vec<CompactEffect>>,
     modules: BTreeMap<String, Vec<CompactEffect>>,
     forbidden_tech: BTreeMap<String, BTreeMap<String, Vec<CompactEffect>>>,
     buffs_by_id: BTreeMap<String, Vec<CompactEffect>>,
+    targets: Vec<TargetSpec>,
+    ships: Vec<ShipSpec>,
+    officers: Vec<OfficerSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,6 +27,18 @@ struct CompactEffect {
     op: String,
     values: Vec<f64>,
     show_percentage: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct OptimizerCatalogOverlay {
+    #[serde(default)]
+    game_data_version: String,
+    #[serde(default)]
+    targets: Vec<TargetSpec>,
+    #[serde(default)]
+    ships: Vec<ShipSpec>,
+    #[serde(default)]
+    officers: Vec<OfficerSpec>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -59,10 +76,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut catalog = CompactCatalog {
         build_label: "decoded-static-compact-v1".to_string(),
+        game_data_version: "decoded-static-compact-v1".to_string(),
         research: BTreeMap::new(),
         modules: BTreeMap::new(),
         forbidden_tech: BTreeMap::new(),
         buffs_by_id: BTreeMap::new(),
+        targets: Vec::new(),
+        ships: Vec::new(),
+        officers: Vec::new(),
     };
     let mut stats = GenerationStats::default();
 
@@ -79,6 +100,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         forbidden_tech_buff_specs,
         &mut stats,
     );
+    add_hostile_targets_from_decoded(&mut catalog, &decoded_dir, &mut stats)?;
+    add_officers_from_decoded(&mut catalog, &decoded_dir, &mut stats)?;
+    apply_optimizer_overlay(&mut catalog, &decoded_dir)?;
 
     let json = serde_json::to_string_pretty(&catalog)?;
     std::fs::write(out_path, json)?;
@@ -89,6 +113,703 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn read_json(path: &Path) -> Result<Value, Box<dyn std::error::Error>> {
     let bytes = std::fs::read(path)?;
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn add_hostile_targets_from_decoded(
+    catalog: &mut CompactCatalog,
+    decoded_dir: &Path,
+    stats: &mut GenerationStats,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let hull_specs_path = decoded_dir.join("HullSpecs.json");
+    let component_specs_path = decoded_dir.join("ComponentSpecs.json");
+    if !hull_specs_path.exists() || !component_specs_path.exists() {
+        return Ok(());
+    }
+
+    let hull_specs = read_json(&hull_specs_path)?;
+    let component_specs = read_json(&component_specs_path)?;
+    let hull_specs = required_object(&hull_specs, "HullSpecs.json", "hullSpecs")?;
+    let component_specs =
+        required_object(&component_specs, "ComponentSpecs.json", "componentSpecs")?;
+
+    let mut targets = hull_specs
+        .values()
+        .filter_map(|hull| target_from_hull(hull, component_specs, stats))
+        .collect::<Vec<_>>();
+    targets.sort_by(|a, b| {
+        a.family_name
+            .cmp(&b.family_name)
+            .then_with(|| a.level.cmp(&b.level))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    stats.hostile_targets = targets.len();
+    if !targets.is_empty() {
+        catalog.targets = targets;
+    }
+
+    let mut ships = hull_specs
+        .values()
+        .filter_map(|hull| ship_from_hull(hull, component_specs))
+        .collect::<Vec<_>>();
+    ships.sort_by(|a, b| {
+        a.display_name
+            .cmp(&b.display_name)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    stats.player_ships = ships.len();
+    if !ships.is_empty() {
+        catalog.ships = ships;
+    }
+    Ok(())
+}
+
+fn add_officers_from_decoded(
+    catalog: &mut CompactCatalog,
+    decoded_dir: &Path,
+    stats: &mut GenerationStats,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let officer_specs_path = decoded_dir.join("OfficerSpecs.json");
+    if !officer_specs_path.exists() {
+        return Ok(());
+    }
+
+    let officer_specs = read_json(&officer_specs_path)?;
+    let officer_specs = required_object(&officer_specs, "OfficerSpecs.json", "officerSpecs")?;
+    let ability_specs = read_optional_object(
+        &decoded_dir.join("OfficerAbilityBuffSpecs.json"),
+        "OfficerAbilityBuffSpecs.json",
+        "officerAbilitySpecs",
+    )?;
+    let portrait_names = crew_portrait_display_names();
+    let mut officers = officer_specs
+        .values()
+        .filter_map(|officer| officer_from_spec(officer, &ability_specs, &portrait_names, stats))
+        .collect::<Vec<_>>();
+    officers.sort_by(|a, b| {
+        a.display_name
+            .cmp(&b.display_name)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    stats.officers = officers.len();
+    if !officers.is_empty() {
+        catalog.officers = officers;
+    }
+    Ok(())
+}
+
+fn read_optional_object(
+    path: &Path,
+    file_name: &str,
+    key: &str,
+) -> Result<Map<String, Value>, Box<dyn std::error::Error>> {
+    if !path.exists() {
+        return Ok(Map::new());
+    }
+    let root = read_json(path)?;
+    Ok(required_object(&root, file_name, key)?.clone())
+}
+
+fn apply_optimizer_overlay(
+    catalog: &mut CompactCatalog,
+    decoded_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let overlay_path = decoded_dir.join("OptimizerCatalog.json");
+    if !overlay_path.exists() {
+        return Ok(());
+    }
+
+    let overlay: OptimizerCatalogOverlay = serde_json::from_slice(&std::fs::read(overlay_path)?)?;
+    if !overlay.game_data_version.is_empty() {
+        catalog.game_data_version = overlay.game_data_version;
+    }
+    catalog.targets = overlay.targets;
+    catalog.ships = overlay.ships;
+    catalog.officers = overlay.officers;
+    Ok(())
+}
+
+fn target_from_hull(
+    hull: &Value,
+    component_specs: &Map<String, Value>,
+    stats: &mut GenerationStats,
+) -> Option<TargetSpec> {
+    let id = scalar_string(hull.get("id")).or_else(|| scalar_string(hull.get("idStr")))?;
+    let id_str = hull
+        .get("idStr")
+        .and_then(Value::as_str)
+        .or_else(|| hull.get("name").and_then(Value::as_str))
+        .unwrap_or(&id);
+    let Some(level) = parse_hull_level(id_str) else {
+        stats.skipped_hulls += 1;
+        return None;
+    };
+    if level == 0 || !id_str.starts_with("Hull_L") {
+        stats.skipped_hulls += 1;
+        return None;
+    }
+
+    let raw_name = hull
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(id_str);
+    let family_name = target_family_name(raw_name, id_str);
+    let target_class = target_class(hull, id_str);
+    let ship_slots = if target_class == "armada" { 3 } else { 1 };
+    let hull_type = hull_type(hull, id_str);
+    let faction = faction_from_hull_name(id_str);
+    let component_stats = component_stats(hull, component_specs);
+    let rating = hull
+        .get("ratingMax")
+        .and_then(Value::as_f64)
+        .unwrap_or_default();
+    let attack = nonzero_or(component_stats.attack, rating * 0.08);
+    let defense = nonzero_or(component_stats.defense, rating * 0.05);
+    let hull_points = nonzero_or(component_stats.hull, rating * 0.4);
+    let portrait_art_id = hull
+        .pointer("/idRefs/artId")
+        .and_then(|value| scalar_string(Some(value)))
+        .filter(|art_id| art_id != "-1");
+
+    Some(TargetSpec {
+        id: format!("target-hull-{id}"),
+        display_name: format!("{family_name} {level}"),
+        family_id: target_family_id(&family_name, &target_class, &faction, &hull_type),
+        family_name,
+        target_class,
+        level,
+        faction,
+        hull_type,
+        attack,
+        defense,
+        hull: hull_points,
+        standard_loot: 100.0,
+        chest_loot: 100.0,
+        faction_reputation: 100.0,
+        ship_slots,
+        specialty_ship_id: None,
+        portrait_path: None,
+        portrait_art_id,
+        portrait_internal_id: None,
+        portrait_asset_name: None,
+        portrait_identifier: None,
+    })
+}
+
+fn ship_from_hull(hull: &Value, component_specs: &Map<String, Value>) -> Option<ShipSpec> {
+    let id = scalar_string(hull.get("id")).or_else(|| scalar_string(hull.get("idStr")))?;
+    let id_str = hull
+        .get("idStr")
+        .and_then(Value::as_str)
+        .or_else(|| hull.get("name").and_then(Value::as_str))
+        .unwrap_or(&id);
+    if !id_str.starts_with("Hull_G") {
+        return None;
+    }
+
+    let raw_name = hull
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(id_str);
+    let hull_type = hull_type(hull, id_str);
+    let component_stats = component_stats(hull, component_specs);
+    let rating = hull
+        .get("ratingMax")
+        .and_then(Value::as_f64)
+        .unwrap_or_default();
+    let portrait_art_id = hull
+        .pointer("/idRefs/artId")
+        .and_then(|value| scalar_string(Some(value)))
+        .filter(|art_id| art_id != "-1");
+
+    Some(ShipSpec {
+        id: id.clone(),
+        display_name: ship_display_name(raw_name, id_str),
+        sync_hull_ids: vec![id.clone(), id_str.to_string()],
+        hull_type,
+        attack: nonzero_or(component_stats.attack, rating * 0.08),
+        defense: nonzero_or(component_stats.defense, rating * 0.05),
+        hull: nonzero_or(component_stats.hull, rating * 0.4),
+        specialty_target_ids: Vec::new(),
+        portrait_path: None,
+        portrait_art_id,
+        portrait_internal_id: Some(id),
+        portrait_asset_name: None,
+        portrait_identifier: None,
+    })
+}
+
+fn officer_from_spec(
+    officer: &Value,
+    ability_specs: &Map<String, Value>,
+    portrait_names: &BTreeMap<String, String>,
+    stats: &mut GenerationStats,
+) -> Option<OfficerSpec> {
+    if officer.get("officerType").and_then(Value::as_str) == Some("OFFICERTYPE_COMMANDER") {
+        stats.skipped_officers += 1;
+        return None;
+    }
+
+    let id = scalar_string(officer.get("id"))?;
+    let portrait_art_id = officer
+        .pointer("/idRefs/artId")
+        .and_then(|value| scalar_string(Some(value)))
+        .filter(|art_id| art_id != "-1");
+    let display_name = officer
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .map(humanize_readable_name)
+        .or_else(|| portrait_names.get(&id).cloned())
+        .or_else(|| {
+            portrait_art_id
+                .as_ref()
+                .and_then(|art_id| portrait_names.get(art_id).cloned())
+        })
+        .or_else(|| {
+            officer
+                .pointer("/idRefs/locaId")
+                .and_then(|value| scalar_string(Some(value)))
+                .map(|loca_id| format!("Officer {loca_id}"))
+        })
+        .unwrap_or_else(|| format!("Officer {id}"));
+    let attack = scalar_f64(officer.get("attack")).unwrap_or_default();
+    let defense = scalar_f64(officer.get("defense")).unwrap_or_default();
+    let health = scalar_f64(officer.get("health")).unwrap_or_default();
+    let ability_bonuses = officer_ability_bonuses(officer, ability_specs);
+
+    Some(OfficerSpec {
+        id: id.clone(),
+        display_name,
+        attack_bonus: attack / 100.0,
+        defense_bonus: (defense + health) / 200.0,
+        loot_bonus: ability_bonuses.loot,
+        rep_bonus: ability_bonuses.rep,
+        portrait_path: None,
+        portrait_art_id,
+        portrait_internal_id: Some(id),
+        portrait_asset_name: None,
+        portrait_identifier: None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct AbilityBonuses {
+    loot: f64,
+    rep: f64,
+}
+
+fn officer_ability_bonuses(officer: &Value, ability_specs: &Map<String, Value>) -> AbilityBonuses {
+    let mut bonuses = AbilityBonuses::default();
+    for ability_id in ["captainManeuverId", "officerAbilityId"]
+        .iter()
+        .filter_map(|field| scalar_string(officer.get(*field)))
+    {
+        let Some(ability) = ability_specs.get(&ability_id) else {
+            continue;
+        };
+        let Some(modifier_code) = ability.get("modifierCode").and_then(Value::as_str) else {
+            continue;
+        };
+        let bonus = ability_ranked_bonus(ability);
+        if is_loot_modifier(modifier_code) {
+            bonuses.loot = bonuses.loot.max(bonus);
+        } else if is_reputation_modifier(modifier_code) {
+            bonuses.rep = bonuses.rep.max(bonus);
+        }
+    }
+    bonuses
+}
+
+fn ability_ranked_bonus(ability: &Value) -> f64 {
+    ability
+        .get("rankedBuffValues")
+        .or_else(|| ability.get("rankedValues"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .fold(0.0, f64::max)
+}
+
+fn is_loot_modifier(modifier_code: &str) -> bool {
+    matches!(modifier_code, "27" | "28" | "71001")
+}
+
+fn is_reputation_modifier(modifier_code: &str) -> bool {
+    matches!(modifier_code, "37" | "38" | "39" | "40" | "103")
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ComponentStats {
+    attack: f64,
+    defense: f64,
+    hull: f64,
+}
+
+fn component_stats(hull: &Value, component_specs: &Map<String, Value>) -> ComponentStats {
+    let mut stats = ComponentStats::default();
+    for component_id in hull
+        .get("componentDefaults")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| scalar_string(Some(value)))
+    {
+        let Some(component) = component_specs.get(&component_id) else {
+            continue;
+        };
+        if let Some(attack) = component.pointer("/weaponSpec/attack") {
+            let min = attack
+                .get("minimumDamage")
+                .and_then(Value::as_f64)
+                .unwrap_or_default();
+            let max = attack
+                .get("maximumDamage")
+                .and_then(Value::as_f64)
+                .unwrap_or(min);
+            let shots = attack.get("shots").and_then(Value::as_f64).unwrap_or(1.0);
+            let cooldown = attack
+                .get("coolDown")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0)
+                .max(1.0);
+            stats.attack += ((min + max) / 2.0) * shots / cooldown;
+        }
+        if let Some(armor) = component.get("armorSpec") {
+            stats.hull += armor.get("hp").and_then(Value::as_f64).unwrap_or_default();
+            stats.defense += armor
+                .get("plating")
+                .and_then(Value::as_f64)
+                .unwrap_or_default();
+        }
+        if let Some(shield) = component.get("shieldSpec") {
+            stats.hull += shield.get("hp").and_then(Value::as_f64).unwrap_or_default();
+            stats.defense += shield
+                .get("absorption")
+                .and_then(Value::as_f64)
+                .unwrap_or_default();
+            stats.defense += shield
+                .get("mitigation")
+                .and_then(Value::as_f64)
+                .unwrap_or_default();
+        }
+        if let Some(impulse) = component.get("impulseSpec") {
+            stats.defense += impulse
+                .get("dodge")
+                .and_then(Value::as_f64)
+                .unwrap_or_default();
+        }
+    }
+    stats
+}
+
+fn parse_hull_level(id_str: &str) -> Option<u32> {
+    id_str
+        .split('_')
+        .find_map(|part| part.strip_prefix('L')?.parse::<u32>().ok())
+}
+
+fn target_class(hull: &Value, id_str: &str) -> String {
+    let hull_type = hull.get("type").and_then(Value::as_str).unwrap_or_default();
+    if hull_type == "HULLTYPE_ARMADATARGET" || id_str.contains("_Armada") {
+        "armada".to_string()
+    } else {
+        "hostile".to_string()
+    }
+}
+
+fn hull_type(hull: &Value, id_str: &str) -> String {
+    match hull.get("type").and_then(Value::as_str).unwrap_or_default() {
+        "HULLTYPE_BATTLESHIP" => "battleship".to_string(),
+        "HULLTYPE_EXPLORER" => "explorer".to_string(),
+        "HULLTYPE_SURVEY" => "survey".to_string(),
+        "HULLTYPE_ARMADATARGET" => "armada".to_string(),
+        "HULLTYPE_DEFENSE" => "defense".to_string(),
+        _ if id_str.contains("_Battleship_") => "battleship".to_string(),
+        _ if id_str.contains("_Explorer_") => "explorer".to_string(),
+        _ if id_str.contains("_Survey_") => "survey".to_string(),
+        _ if id_str.contains("_Destroyer_") => "interceptor".to_string(),
+        _ => "unknown".to_string(),
+    }
+}
+
+fn faction_from_hull_name(id_str: &str) -> String {
+    if id_str.contains("_Fed_") {
+        "federation".to_string()
+    } else if id_str.contains("_Klg_") {
+        "klingon".to_string()
+    } else if id_str.contains("_Rom_") {
+        "romulan".to_string()
+    } else if id_str.contains("_Brg_") || id_str.contains("_Borg") {
+        "borg".to_string()
+    } else if id_str.contains("_Mar_") {
+        "neutral".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn target_family_name(raw_name: &str, id_str: &str) -> String {
+    let source = if looks_like_internal_name(raw_name) {
+        id_str
+    } else {
+        raw_name
+    };
+    if source.contains('_') {
+        humanize_internal_name(source)
+    } else {
+        title_case_words(source)
+    }
+}
+
+fn target_family_id(
+    family_name: &str,
+    target_class: &str,
+    faction: &str,
+    hull_type: &str,
+) -> String {
+    slug(&format!(
+        "{family_name} {target_class} {faction} {hull_type}"
+    ))
+}
+
+fn ship_display_name(raw_name: &str, id_str: &str) -> String {
+    if raw_name.trim().is_empty()
+        || raw_name.contains('_')
+        || looks_like_internal_name(raw_name)
+        || raw_name == id_str
+    {
+        humanize_ship_internal_name(id_str)
+    } else {
+        humanize_readable_name(raw_name)
+    }
+}
+
+fn humanize_ship_internal_name(value: &str) -> String {
+    let source = value
+        .split('_')
+        .filter(|part| !part.starts_with('G') || !part[1..].chars().all(|c| c.is_ascii_digit()))
+        .collect::<Vec<_>>()
+        .join("_");
+    humanize_internal_name(&source)
+}
+
+fn looks_like_internal_name(value: &str) -> bool {
+    value.starts_with("Hull_")
+        || value.starts_with('L')
+            && value
+                .chars()
+                .skip(1)
+                .take_while(|character| character.is_ascii_digit())
+                .count()
+                > 0
+            && value.contains('_')
+}
+
+fn humanize_internal_name(value: &str) -> String {
+    let words = value
+        .split('_')
+        .filter(|part| !part.is_empty())
+        .filter(|part| !skip_internal_token(part))
+        .flat_map(humanize_token)
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        humanize_readable_name(&value.replace('_', " "))
+    } else {
+        words.join(" ")
+    }
+}
+
+fn skip_internal_token(token: &str) -> bool {
+    token == "Hull"
+        || token.starts_with('L') && token[1..].chars().all(|c| c.is_ascii_digit())
+        || token.starts_with('M') && token[1..].chars().all(|c| c.is_ascii_digit())
+        || matches!(token, "Battleship" | "Destroyer" | "Explorer" | "Survey")
+        || matches!(token, "None" | "Default" | "Static" | "Core")
+}
+
+fn humanize_token(token: &str) -> Vec<String> {
+    match token {
+        "Fed" => return vec!["Federation".to_string()],
+        "Klg" => return vec!["Klingon".to_string()],
+        "Rom" => return vec!["Romulan".to_string()],
+        "Brg" => return vec!["Borg".to_string()],
+        "Car" => return vec!["Cardassian".to_string()],
+        "Mar" => return Vec::new(),
+        "DQ" => return vec!["Delta".to_string(), "Quadrant".to_string()],
+        "SB" => return vec!["Starbase".to_string()],
+        _ if token.starts_with('G') && token[1..].chars().all(|c| c.is_ascii_digit()) => {
+            return vec![token.to_string()]
+        }
+        _ => {}
+    }
+
+    split_word_token(token)
+        .into_iter()
+        .map(|word| title_case_words(&word))
+        .collect()
+}
+
+fn humanize_readable_name(value: &str) -> String {
+    let words = value
+        .split_whitespace()
+        .flat_map(|word| word.split('_'))
+        .filter(|word| !word.is_empty())
+        .flat_map(split_word_token)
+        .map(|word| display_word(&word))
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        value.trim().to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn humanize_asset_name(value: &str) -> String {
+    let trimmed = value
+        .trim()
+        .strip_prefix("tex_thumbnail_actor_")
+        .unwrap_or(value.trim())
+        .strip_suffix("_thumb")
+        .unwrap_or_else(|| {
+            value
+                .trim()
+                .strip_prefix("tex_thumbnail_actor_")
+                .unwrap_or(value.trim())
+        });
+    humanize_readable_name(trimmed)
+}
+
+fn display_word(word: &str) -> String {
+    match word.to_ascii_lowercase().as_str() {
+        "tos" => "TOS".to_string(),
+        "tng" => "TNG".to_string(),
+        "ds9" => "DS9".to_string(),
+        "ent" => "ENT".to_string(),
+        "stp" => "STP".to_string(),
+        "snw" => "SNW".to_string(),
+        "ld" => "LD".to_string(),
+        _ if word.chars().all(|c| !c.is_ascii_lowercase()) => word.to_string(),
+        _ => title_case_words(word),
+    }
+}
+
+fn split_word_token(token: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut previous_was_lowercase = false;
+    let mut previous_was_digit = false;
+    for character in token.chars() {
+        let is_uppercase = character.is_ascii_uppercase();
+        let is_digit = character.is_ascii_digit();
+        if !current.is_empty()
+            && ((is_uppercase && previous_was_lowercase)
+                || (is_digit && !previous_was_digit)
+                || (!is_digit && previous_was_digit))
+        {
+            words.push(current);
+            current = String::new();
+        }
+        current.push(character);
+        previous_was_lowercase = character.is_ascii_lowercase();
+        previous_was_digit = is_digit;
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn title_case_words(value: &str) -> String {
+    value
+        .split_whitespace()
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            let Some(first) = chars.next() else {
+                return String::new();
+            };
+            format!(
+                "{}{}",
+                first.to_uppercase().collect::<String>(),
+                chars.as_str().to_ascii_lowercase()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn nonzero_or(value: f64, fallback: f64) -> f64 {
+    if value > 0.0 {
+        value
+    } else {
+        fallback.max(1.0)
+    }
+}
+
+fn scalar_string(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn scalar_f64(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn crew_portrait_display_names() -> BTreeMap<String, String> {
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/manifest.json");
+    let Ok(manifest) = read_json(&manifest_path) else {
+        return BTreeMap::new();
+    };
+    let Some(exports) = manifest.get("exports").and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+
+    let mut names = BTreeMap::new();
+    for asset in exports.values() {
+        if asset.get("class").and_then(Value::as_str) != Some("crew") {
+            continue;
+        }
+        let Some(asset_name) = asset.get("asset_name").and_then(Value::as_str) else {
+            continue;
+        };
+        let display_name = humanize_asset_name(asset_name);
+        for key in ["internal_id", "art_id"] {
+            if let Some(id) = asset.get(key).and_then(Value::as_str) {
+                if !id.trim().is_empty() {
+                    names.insert(id.to_string(), display_name.clone());
+                }
+            }
+        }
+    }
+    names
+}
+
+fn slug(value: &str) -> String {
+    let mut slug = String::new();
+    let mut last_was_separator = false;
+    for character in value.chars().flat_map(char::to_lowercase) {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character);
+            last_was_separator = false;
+        } else if !last_was_separator && !slug.is_empty() {
+            slug.push('-');
+            last_was_separator = true;
+        }
+    }
+    if last_was_separator {
+        slug.pop();
+    }
+    slug
 }
 
 fn required_object<'a>(
@@ -123,14 +844,21 @@ struct GenerationStats {
     malformed_tiers: usize,
     malformed_value_entries: usize,
     empty_sources: usize,
+    hostile_targets: usize,
+    player_ships: usize,
+    officers: usize,
+    skipped_hulls: usize,
+    skipped_officers: usize,
 }
 
 impl GenerationStats {
     fn print_summary(&self, catalog: &CompactCatalog) {
         eprintln!(
             "static catalog: research={} modules={} forbidden_tech={} forbidden_tech_tiers={} buffs_by_id={} \
+             optimizer(targets={}, ships={}, officers={}) \
              sources(research={}, modules={}, forbidden_tech={}) \
-             skipped(missing_effect_refs={}, malformed_effects={}, malformed_tiers={}, malformed_value_entries={}, empty_sources={})",
+             generated(hostile_targets={}, player_ships={}, officers={}) \
+             skipped(missing_effect_refs={}, malformed_effects={}, malformed_tiers={}, malformed_value_entries={}, empty_sources={}, hulls={}, officers={})",
             catalog.research.len(),
             catalog.modules.len(),
             catalog.forbidden_tech.len(),
@@ -140,14 +868,22 @@ impl GenerationStats {
                 .map(BTreeMap::len)
                 .sum::<usize>(),
             catalog.buffs_by_id.len(),
+            catalog.targets.len(),
+            catalog.ships.len(),
+            catalog.officers.len(),
             self.research_sources,
             self.module_sources,
             self.forbidden_tech_sources,
+            self.hostile_targets,
+            self.player_ships,
+            self.officers,
             self.missing_effect_refs,
             self.malformed_effects,
             self.malformed_tiers,
             self.malformed_value_entries,
             self.empty_sources,
+            self.skipped_hulls,
+            self.skipped_officers,
         );
     }
 }

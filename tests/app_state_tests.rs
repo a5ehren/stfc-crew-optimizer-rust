@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
+use stfc_crew_optimizer_rust::core::optimizer::{Objective, OptimizationRequest};
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::snapshot_store::{save_snapshot, SnapshotStoreError};
-use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
+use stfc_crew_optimizer_rust::core::static_catalog::{StaticCatalog, TargetSpec};
 use stfc_crew_optimizer_rust::core::sync_payload::parse_sync_body;
 
 #[test]
@@ -64,12 +65,106 @@ fn runtime_error_is_visible_on_dashboard() {
     );
 }
 
+#[test]
+fn searches_targets_and_optimizes_against_latest_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    save_snapshot(&path, &optimizer_snapshot()).expect("snapshot saved");
+    let app = AppHandle::load(
+        path,
+        optimizer_catalog(),
+        "http://127.0.0.1:38571/sync".to_string(),
+    );
+
+    let matches = app.search_targets("trader");
+    let report = app.optimize_target(OptimizationRequest::new(
+        "hostile-trader-39",
+        Objective::StandardLoot,
+    ));
+
+    assert_eq!(matches[0].display_name, "Orion Trader 39");
+    assert_eq!(report.results.len(), 3);
+    assert!(report.missing_inputs.is_empty());
+}
+
 fn empty_catalog() -> StaticCatalog {
     StaticCatalog {
         build_label: "test".to_string(),
+        game_data_version: String::new(),
         research: BTreeMap::new(),
         modules: BTreeMap::new(),
         forbidden_tech: BTreeMap::new(),
         buffs_by_id: BTreeMap::new(),
+        targets: Vec::new(),
+        ships: Vec::new(),
+        officers: Vec::new(),
     }
+}
+
+fn optimizer_snapshot() -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "ship-1".to_string(),
+            json!({"type":"ship","psid":"ship-1","hull":"ship-botany-bay","level":35,"tier":7}),
+        );
+    for oid in ["101", "102", "103", "104"] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(oid.to_string(), json!({"type":"officer","oid":oid}));
+    }
+    snapshot
+}
+
+fn optimizer_catalog() -> StaticCatalog {
+    let mut catalog = empty_catalog();
+    catalog.game_data_version = "test-game-data".to_string();
+    catalog.targets = vec![TargetSpec {
+        id: "hostile-trader-39".to_string(),
+        display_name: "Orion Trader 39".to_string(),
+        family_id: "orion-trader".to_string(),
+        family_name: "Orion Trader".to_string(),
+        target_class: "hostile".to_string(),
+        level: 39,
+        faction: "orion".to_string(),
+        hull_type: "explorer".to_string(),
+        attack: 900.0,
+        defense: 700.0,
+        hull: 2600.0,
+        standard_loot: 1200.0,
+        chest_loot: 9000.0,
+        faction_reputation: 75.0,
+        ship_slots: 1,
+        specialty_ship_id: Some("ship-botany-bay".to_string()),
+        portrait_path: None,
+        portrait_art_id: None,
+        portrait_internal_id: None,
+        portrait_asset_name: None,
+        portrait_identifier: None,
+    }];
+    catalog.ships = serde_json::from_value(json!([
+        {
+            "id": "ship-botany-bay",
+            "display_name": "Botany Bay",
+            "hull_type": "survey",
+            "attack": 850.0,
+            "defense": 640.0,
+            "hull": 5200.0,
+            "specialty_target_ids": ["hostile-trader-39"]
+        }
+    ]))
+    .unwrap();
+    catalog.officers = serde_json::from_value(json!([
+        {"id":"101","display_name":"Loot Captain","attack_bonus":0.20,"defense_bonus":0.02,"loot_bonus":0.35,"rep_bonus":0.0},
+        {"id":"102","display_name":"Shield Captain","attack_bonus":0.14,"defense_bonus":0.32,"loot_bonus":0.0,"rep_bonus":0.0},
+        {"id":"103","display_name":"Damage Officer","attack_bonus":0.22,"defense_bonus":0.01,"loot_bonus":0.0,"rep_bonus":0.0},
+        {"id":"104","display_name":"Reputation Officer","attack_bonus":0.03,"defense_bonus":0.08,"loot_bonus":0.0,"rep_bonus":0.25}
+    ]))
+    .unwrap();
+    catalog
 }

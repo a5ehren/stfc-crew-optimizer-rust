@@ -1,5 +1,7 @@
 pub mod app_state;
 pub mod buff_summary;
+pub mod optimizer;
+pub mod player_profile;
 pub mod raw_snapshot;
 pub mod receiver;
 pub mod snapshot_store;

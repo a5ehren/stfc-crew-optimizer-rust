@@ -7,7 +7,7 @@ Local desktop tooling for inspecting STFC account state and derived buff summari
 Run the desktop app from the repository root:
 
 ```bash
-dx serve --platform desktop
+dx serve --desktop
 ```
 
 ## Local STFC Mod Sync
@@ -27,3 +27,7 @@ data/latest-sync-snapshot.json
 ```
 
 That file is not a history log. Each accepted sync merges into the current snapshot, and accepted sync rows replace previous rows for the same entity key grouped by sync type.
+
+## Static Catalog Build
+
+The app embeds a compiled static catalog. When rebuilding it from decoded static data, place an optional `OptimizerCatalog.json` file beside the decoded static JSON files to provide optimizer targets, ships, officers, and `game_data_version`.

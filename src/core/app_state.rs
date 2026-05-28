@@ -4,9 +4,11 @@ use std::sync::{Arc, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::core::buff_summary::{build_buff_summary, BuffSummary};
+use crate::core::optimizer::{optimize, OptimizationReport, OptimizationRequest};
+use crate::core::player_profile::PlayerProfile;
 use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::snapshot_store::{load_snapshot, save_snapshot, SnapshotStoreError};
-use crate::core::static_catalog::StaticCatalog;
+use crate::core::static_catalog::{StaticCatalog, TargetFamily, TargetSpec};
 use crate::core::sync_payload::ParsedBatch;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,9 +93,31 @@ impl AppHandle {
             last_sync_unix_ms: guard.snapshot.last_sync_unix_ms,
             last_error: guard.last_error.clone(),
             snapshot_path: self.snapshot_path.display().to_string(),
-            catalog_label: self.catalog.build_label.clone(),
+            catalog_label: catalog_label(&self.catalog),
             counts,
             summary: build_buff_summary(&guard.snapshot, &self.catalog),
         }
+    }
+
+    pub fn search_targets(&self, query: &str) -> Vec<TargetSpec> {
+        self.catalog.search_targets(query)
+    }
+
+    pub fn search_target_families(&self, query: &str) -> Vec<TargetFamily> {
+        self.catalog.search_target_families(query)
+    }
+
+    pub fn optimize_target(&self, request: OptimizationRequest) -> OptimizationReport {
+        let guard = self.inner.read().expect("app state lock poisoned");
+        let profile = PlayerProfile::from_snapshot(&guard.snapshot, &self.catalog);
+        optimize(&self.catalog, &profile, request)
+    }
+}
+
+fn catalog_label(catalog: &StaticCatalog) -> String {
+    if catalog.game_data_version.is_empty() {
+        catalog.build_label.clone()
+    } else {
+        format!("{} ({})", catalog.build_label, catalog.game_data_version)
     }
 }

@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 const EMBEDDED_CATALOG: &str = include_str!("../static_catalog/catalog.compact.json");
+const EMBEDDED_PORTRAIT_MANIFEST: &str = include_str!("../../assets/manifest.json");
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogEffect {
@@ -19,10 +21,156 @@ pub struct CatalogEffect {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StaticCatalog {
     pub build_label: String,
+    #[serde(default)]
+    pub game_data_version: String,
     pub research: BTreeMap<String, Vec<CatalogEffect>>,
     pub modules: BTreeMap<String, Vec<CatalogEffect>>,
     pub forbidden_tech: BTreeMap<String, BTreeMap<String, Vec<CatalogEffect>>>,
     pub buffs_by_id: BTreeMap<String, Vec<CatalogEffect>>,
+    #[serde(default)]
+    pub targets: Vec<TargetSpec>,
+    #[serde(default)]
+    pub ships: Vec<ShipSpec>,
+    #[serde(default)]
+    pub officers: Vec<OfficerSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TargetSpec {
+    pub id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub family_id: String,
+    #[serde(default)]
+    pub family_name: String,
+    #[serde(rename = "class")]
+    pub target_class: String,
+    #[serde(default)]
+    pub level: u32,
+    #[serde(default)]
+    pub faction: String,
+    #[serde(default)]
+    pub hull_type: String,
+    #[serde(default)]
+    pub attack: f64,
+    #[serde(default)]
+    pub defense: f64,
+    #[serde(default)]
+    pub hull: f64,
+    #[serde(default)]
+    pub standard_loot: f64,
+    #[serde(default)]
+    pub chest_loot: f64,
+    #[serde(default)]
+    pub faction_reputation: f64,
+    #[serde(default = "default_ship_slots")]
+    pub ship_slots: usize,
+    #[serde(default)]
+    pub specialty_ship_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_art_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_internal_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_asset_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_identifier: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShipSpec {
+    pub id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub sync_hull_ids: Vec<String>,
+    #[serde(default)]
+    pub hull_type: String,
+    #[serde(default)]
+    pub attack: f64,
+    #[serde(default)]
+    pub defense: f64,
+    #[serde(default)]
+    pub hull: f64,
+    #[serde(default)]
+    pub specialty_target_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_art_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_internal_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_asset_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_identifier: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OfficerSpec {
+    pub id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub attack_bonus: f64,
+    #[serde(default)]
+    pub defense_bonus: f64,
+    #[serde(default)]
+    pub loot_bonus: f64,
+    #[serde(default)]
+    pub rep_bonus: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_art_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_internal_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_asset_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait_identifier: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetFamily {
+    pub id: String,
+    pub display_name: String,
+    pub target_class: String,
+    pub faction: String,
+    pub hull_type: String,
+    pub portrait_path: Option<String>,
+    pub levels: Vec<TargetLevelOption>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetLevelOption {
+    pub target_id: String,
+    pub level: u32,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PortraitManifest {
+    #[serde(default)]
+    exports: BTreeMap<String, PortraitAsset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PortraitAsset {
+    #[serde(default, rename = "class")]
+    asset_class: String,
+    #[serde(default)]
+    art_id: String,
+    #[serde(default)]
+    internal_id: String,
+    #[serde(default)]
+    asset_name: String,
+    #[serde(default)]
+    identifiers: Vec<String>,
+    #[serde(default)]
+    names: Vec<String>,
+    #[serde(default)]
+    name_prefixes: Vec<String>,
 }
 
 #[derive(Debug, Error)]
@@ -37,7 +185,10 @@ impl StaticCatalog {
     }
 
     pub fn from_json(json: &str) -> Result<Self, StaticCatalogError> {
-        Ok(serde_json::from_str(json)?)
+        let mut catalog = serde_json::from_str::<Self>(json)?;
+        catalog.attach_target_families();
+        catalog.attach_portrait_paths();
+        Ok(catalog)
     }
 
     pub fn research_effects(&self, research_id: &str) -> Vec<CatalogEffect> {
@@ -71,4 +222,344 @@ impl StaticCatalog {
     pub fn buff_effects(&self, buff_id: &str) -> Vec<CatalogEffect> {
         self.buffs_by_id.get(buff_id).cloned().unwrap_or_default()
     }
+
+    pub fn search_targets(&self, query: &str) -> Vec<TargetSpec> {
+        let query = query.trim().to_lowercase();
+        let mut matches = self
+            .targets
+            .iter()
+            .filter(|target| {
+                query.is_empty() || target.display_name.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        matches.sort_by(|a, b| {
+            a.display_name
+                .cmp(&b.display_name)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        matches
+    }
+
+    pub fn search_target_families(&self, query: &str) -> Vec<TargetFamily> {
+        let query = query.trim().to_lowercase();
+        let mut families = BTreeMap::<String, TargetFamily>::new();
+
+        for target in &self.targets {
+            let family_name = target_family_name(target);
+            if !query.is_empty() && !family_name.to_lowercase().contains(&query) {
+                continue;
+            }
+
+            let family_id = target_family_id(target);
+            let family = families
+                .entry(family_id.clone())
+                .or_insert_with(|| TargetFamily {
+                    id: family_id,
+                    display_name: family_name,
+                    target_class: target.target_class.clone(),
+                    faction: target.faction.clone(),
+                    hull_type: target.hull_type.clone(),
+                    portrait_path: target.portrait_path.clone(),
+                    levels: Vec::new(),
+                });
+            if family.portrait_path.is_none() {
+                family.portrait_path = target.portrait_path.clone();
+            }
+            family.levels.push(TargetLevelOption {
+                target_id: target.id.clone(),
+                level: target.level,
+                label: target_level_label(target),
+            });
+        }
+
+        let mut matches = families.into_values().collect::<Vec<_>>();
+        for family in &mut matches {
+            family.levels.sort_by(|a, b| {
+                a.level
+                    .cmp(&b.level)
+                    .then_with(|| a.label.cmp(&b.label))
+                    .then_with(|| a.target_id.cmp(&b.target_id))
+            });
+        }
+        matches.sort_by(|a, b| {
+            a.display_name
+                .cmp(&b.display_name)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        matches
+    }
+
+    pub fn target_by_id(&self, target_id: &str) -> Option<&TargetSpec> {
+        self.targets.iter().find(|target| target.id == target_id)
+    }
+
+    pub fn ship_by_id(&self, ship_id: &str) -> Option<&ShipSpec> {
+        self.ships.iter().find(|ship| ship.id == ship_id)
+    }
+
+    pub fn ship_by_sync_hull_id(&self, sync_hull_id: &str) -> Option<&ShipSpec> {
+        self.ships.iter().find(|ship| {
+            ship.id == sync_hull_id || ship.sync_hull_ids.iter().any(|id| id == sync_hull_id)
+        })
+    }
+
+    pub fn officer_by_id(&self, officer_id: &str) -> Option<&OfficerSpec> {
+        self.officers
+            .iter()
+            .find(|officer| officer.id == officer_id)
+    }
+
+    fn attach_portrait_paths(&mut self) {
+        let manifest = portrait_manifest();
+        for target in &mut self.targets {
+            if target.portrait_path.is_none() {
+                target.portrait_path =
+                    manifest.path_for("hostile", &target_portrait_candidates(target));
+            }
+        }
+        for ship in &mut self.ships {
+            if ship.portrait_path.is_none() {
+                ship.portrait_path = manifest.path_for("ship", &ship_portrait_candidates(ship));
+            }
+        }
+        for officer in &mut self.officers {
+            if officer.portrait_path.is_none() {
+                officer.portrait_path =
+                    manifest.path_for("crew", &officer_portrait_candidates(officer));
+            }
+        }
+    }
+
+    fn attach_target_families(&mut self) {
+        for target in &mut self.targets {
+            if target.family_name.trim().is_empty() {
+                target.family_name = infer_target_family_name(&target.display_name, target.level);
+            }
+            if target.family_id.trim().is_empty() {
+                target.family_id = target_family_slug(target);
+            }
+        }
+    }
+}
+
+fn default_ship_slots() -> usize {
+    1
+}
+
+fn target_family_id(target: &TargetSpec) -> String {
+    if target.family_id.trim().is_empty() {
+        target_family_slug(target)
+    } else {
+        target.family_id.clone()
+    }
+}
+
+fn target_family_slug(target: &TargetSpec) -> String {
+    slug(&format!(
+        "{} {} {} {}",
+        target_family_name(target),
+        target.target_class,
+        target.faction,
+        target.hull_type
+    ))
+}
+
+fn target_family_name(target: &TargetSpec) -> String {
+    if target.family_name.trim().is_empty() {
+        infer_target_family_name(&target.display_name, target.level)
+    } else {
+        target.family_name.clone()
+    }
+}
+
+fn target_level_label(target: &TargetSpec) -> String {
+    if target.level == 0 {
+        target.display_name.clone()
+    } else {
+        format!("Level {}", target.level)
+    }
+}
+
+fn infer_target_family_name(display_name: &str, level: u32) -> String {
+    let level_suffix = format!(" {level}");
+    display_name
+        .strip_suffix(&level_suffix)
+        .unwrap_or(display_name)
+        .trim()
+        .to_string()
+}
+
+fn portrait_manifest() -> &'static PortraitManifest {
+    static MANIFEST: OnceLock<PortraitManifest> = OnceLock::new();
+    MANIFEST.get_or_init(|| {
+        serde_json::from_str(EMBEDDED_PORTRAIT_MANIFEST).expect("embedded portrait manifest parses")
+    })
+}
+
+fn target_portrait_candidates(target: &TargetSpec) -> Vec<String> {
+    let mut candidates = base_portrait_candidates(
+        &target.id,
+        &target.display_name,
+        &target.portrait_art_id,
+        &target.portrait_internal_id,
+        &target.portrait_asset_name,
+        &target.portrait_identifier,
+    );
+    if let Some(art_id) = target.portrait_art_id.as_deref() {
+        push_candidate(&mut candidates, format!("Character/{art_id}"));
+    }
+    candidates
+}
+
+fn ship_portrait_candidates(ship: &ShipSpec) -> Vec<String> {
+    let mut candidates = base_portrait_candidates(
+        &ship.id,
+        &ship.display_name,
+        &ship.portrait_art_id,
+        &ship.portrait_internal_id,
+        &ship.portrait_asset_name,
+        &ship.portrait_identifier,
+    );
+    for sync_id in &ship.sync_hull_ids {
+        push_candidate(&mut candidates, sync_id.clone());
+    }
+    if let Some(art_id) = ship.portrait_art_id.as_deref() {
+        push_candidate(&mut candidates, format!("Ships/prefab_ship_{art_id}"));
+    }
+    candidates
+}
+
+fn officer_portrait_candidates(officer: &OfficerSpec) -> Vec<String> {
+    let mut candidates = base_portrait_candidates(
+        &officer.id,
+        &officer.display_name,
+        &officer.portrait_art_id,
+        &officer.portrait_internal_id,
+        &officer.portrait_asset_name,
+        &officer.portrait_identifier,
+    );
+    let art_id = officer.portrait_art_id.as_deref().unwrap_or(&officer.id);
+    push_candidate(&mut candidates, format!("Character/{art_id}"));
+    candidates
+}
+
+fn base_portrait_candidates(
+    id: &str,
+    display_name: &str,
+    portrait_art_id: &Option<String>,
+    portrait_internal_id: &Option<String>,
+    portrait_asset_name: &Option<String>,
+    portrait_identifier: &Option<String>,
+) -> Vec<String> {
+    let mut candidates = Vec::new();
+    push_candidate(&mut candidates, id.to_string());
+    push_candidate(&mut candidates, display_name.to_string());
+    if let Some(value) = portrait_art_id {
+        push_candidate(&mut candidates, value.clone());
+    }
+    if let Some(value) = portrait_internal_id {
+        push_candidate(&mut candidates, value.clone());
+    }
+    if let Some(value) = portrait_asset_name {
+        push_candidate(&mut candidates, value.clone());
+    }
+    if let Some(value) = portrait_identifier {
+        push_candidate(&mut candidates, value.clone());
+    }
+    candidates
+}
+
+fn push_candidate(candidates: &mut Vec<String>, value: String) {
+    let value = value.trim();
+    if !value.is_empty() {
+        candidates.push(value.to_string());
+    }
+}
+
+impl PortraitManifest {
+    fn path_for(&self, asset_class: &str, candidates: &[String]) -> Option<String> {
+        let candidates = candidates
+            .iter()
+            .map(|candidate| normalize(candidate))
+            .filter(|candidate| !candidate.is_empty())
+            .collect::<Vec<_>>();
+        let mut best: Option<(&str, u8)> = None;
+
+        for (path, asset) in &self.exports {
+            let score = asset.match_score(path, asset_class, &candidates);
+            if score == 0 {
+                continue;
+            }
+            match best {
+                Some((best_path, best_score))
+                    if score < best_score
+                        || (score == best_score && path.as_str() >= best_path) => {}
+                _ => best = Some((path.as_str(), score)),
+            }
+        }
+
+        best.map(|(path, _)| format!("/assets/{path}"))
+    }
+}
+
+impl PortraitAsset {
+    fn match_score(&self, path: &str, asset_class: &str, candidates: &[String]) -> u8 {
+        if normalize(&self.asset_class) != normalize(asset_class) {
+            return 0;
+        }
+
+        let mut score = 0;
+        score = score.max(score_field(path, candidates, 120));
+        score = score.max(score_field(file_stem(path), candidates, 110));
+        score = score.max(score_field(&self.art_id, candidates, 100));
+        score = score.max(score_field(&self.internal_id, candidates, 100));
+        score = score.max(score_field(&self.asset_name, candidates, 80));
+        for identifier in &self.identifiers {
+            score = score.max(score_field(identifier, candidates, 90));
+        }
+        for name in &self.names {
+            score = score.max(score_field(name, candidates, 70));
+        }
+        for name_prefix in &self.name_prefixes {
+            score = score.max(score_field(name_prefix, candidates, 60));
+        }
+        score
+    }
+}
+
+fn score_field(value: &str, candidates: &[String], score: u8) -> u8 {
+    let value = normalize(value);
+    if !value.is_empty() && candidates.iter().any(|candidate| candidate == &value) {
+        score
+    } else {
+        0
+    }
+}
+
+fn file_stem(path: &str) -> &str {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    file_name.strip_suffix(".png").unwrap_or(file_name)
+}
+
+fn normalize(value: &str) -> String {
+    value.trim().to_ascii_lowercase()
+}
+
+fn slug(value: &str) -> String {
+    let mut slug = String::new();
+    let mut last_was_separator = false;
+    for character in value.chars().flat_map(char::to_lowercase) {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character);
+            last_was_separator = false;
+        } else if !last_was_separator && !slug.is_empty() {
+            slug.push('-');
+            last_was_separator = true;
+        }
+    }
+    if last_was_separator {
+        slug.pop();
+    }
+    slug
 }

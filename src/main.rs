@@ -1,5 +1,6 @@
 use std::sync::OnceLock;
 
+use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
 use stfc_crew_optimizer_rust::core::receiver::spawn_receiver;
@@ -7,6 +8,7 @@ use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
 
 use views::Dashboard;
 
+mod components;
 mod views;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
@@ -19,7 +21,12 @@ enum Route {
 }
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
+const DX_COMPONENTS_THEME: Asset = asset!("/assets/dx-components-theme.css");
 const MAIN_CSS: Asset = asset!("/assets/styling/main.css");
+const MIN_WINDOW_WIDTH: f64 = 1100.0;
+const MIN_WINDOW_HEIGHT: f64 = 680.0;
+const DEFAULT_WINDOW_WIDTH: f64 = 1180.0;
+const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
 
 fn main() {
     let bind_addr = "127.0.0.1:38571".to_string();
@@ -40,7 +47,23 @@ fn main() {
     };
 
     APP_HANDLE.set(app_handle).expect("set app handle");
-    dioxus::launch(App);
+    launch_desktop_app();
+}
+
+fn launch_desktop_app() {
+    LaunchBuilder::desktop()
+        .with_cfg(Config::new().with_window(desktop_window_builder()))
+        .launch(App);
+}
+
+fn desktop_window_builder() -> WindowBuilder {
+    WindowBuilder::new()
+        .with_title("STFC Crew Optimizer")
+        .with_inner_size(LogicalSize::new(
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ))
+        .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT))
 }
 
 #[component]
@@ -50,6 +73,7 @@ fn App() -> Element {
 
     rsx! {
         document::Link { rel: "icon", href: FAVICON }
+        document::Link { rel: "stylesheet", href: DX_COMPONENTS_THEME }
         document::Link { rel: "stylesheet", href: MAIN_CSS }
         Router::<Route> {}
     }

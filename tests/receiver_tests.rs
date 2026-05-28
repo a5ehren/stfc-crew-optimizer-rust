@@ -171,9 +171,13 @@ fn save_research_snapshot(path: &Path, rid: u64, level: u64) {
 fn empty_catalog() -> StaticCatalog {
     StaticCatalog {
         build_label: "test".to_string(),
+        game_data_version: String::new(),
         research: BTreeMap::new(),
         modules: BTreeMap::new(),
         forbidden_tech: BTreeMap::new(),
         buffs_by_id: BTreeMap::new(),
+        targets: Vec::new(),
+        ships: Vec::new(),
+        officers: Vec::new(),
     }
 }
