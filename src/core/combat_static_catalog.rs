@@ -25,8 +25,12 @@ pub struct CombatStaticHull {
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 pub enum HullType {
+    #[serde(rename = "HULLTYPE_ARMADATARGET")]
+    Armada,
     #[serde(rename = "HULLTYPE_BATTLESHIP")]
     Battleship,
+    #[serde(rename = "HULLTYPE_DESTROYER")]
+    Destroyer,
     #[serde(rename = "HULLTYPE_EXPLORER")]
     Explorer,
     #[serde(rename = "HULLTYPE_INTERCEPTOR")]
