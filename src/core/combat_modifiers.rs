@@ -47,7 +47,10 @@ pub fn aggregate_supported_modifiers(
             let Some(source_id) = string_field(row, id_field) else {
                 continue;
             };
-            let level = integer_field(row, level_field).unwrap_or(1);
+            let Some(level) = integer_field(row, level_field) else {
+                gaps.push(gap("missing_modifier_rank", &source_id, level_field));
+                continue;
+            };
             let Some(effects) = catalog.modifier_effects.get(&source_id) else {
                 gaps.push(gap("missing_static_modifier_effects", &source_id, row_type));
                 continue;
