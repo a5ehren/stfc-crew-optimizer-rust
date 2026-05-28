@@ -49,6 +49,11 @@ pub fn aggregate_supported_modifiers(
             };
             let level = integer_field(row, level_field).unwrap_or(1);
             let Some(effects) = catalog.modifier_effects.get(&source_id) else {
+                gaps.push(gap("missing_static_modifier_effects", &source_id, row_type));
+                continue;
+            };
+            if effects.is_empty() {
+                gaps.push(gap("missing_static_modifier_effects", &source_id, row_type));
                 continue;
             };
 

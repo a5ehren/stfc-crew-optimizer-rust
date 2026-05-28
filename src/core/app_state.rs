@@ -4,6 +4,7 @@ use std::sync::{Arc, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::core::buff_summary::{build_buff_summary, BuffSummary};
+use crate::core::combat_modifiers::aggregate_supported_modifiers;
 use crate::core::combat_static_catalog::CombatStaticCatalog;
 use crate::core::optimizer::{optimize, OptimizationReport, OptimizationRequest};
 use crate::core::player_profile::PlayerProfile;
@@ -92,20 +93,24 @@ impl AppHandle {
             .map(|(row_type, rows)| (row_type.clone(), rows.len()))
             .collect::<Vec<_>>();
         counts.sort_by(|a, b| a.0.cmp(&b.0));
-        let combat_readiness = self
+        let (combat_ready_ship_count, combat_gaps) = self
             .combat_catalog()
-            .map(|catalog| build_projection_sources(&guard.snapshot, &catalog));
-        let combat_ready_ship_count = combat_readiness
-            .as_ref()
-            .map(|readiness| readiness.player_ships.len())
-            .unwrap_or(0);
-        let combat_gaps = combat_readiness
-            .map(|readiness| {
-                readiness
+            .map(|catalog| {
+                let readiness = build_projection_sources(&guard.snapshot, &catalog);
+                let modifier_aggregation = aggregate_supported_modifiers(&guard.snapshot, &catalog);
+                let has_modifier_gaps = !modifier_aggregation.gaps.is_empty();
+                let ready_ship_count = if has_modifier_gaps {
+                    0
+                } else {
+                    readiness.player_ships.len()
+                };
+                let gaps = readiness
                     .gaps
                     .into_iter()
+                    .chain(modifier_aggregation.gaps)
                     .map(|gap| format!("{}: {} ({})", gap.code, gap.subject, gap.detail))
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                (ready_ship_count, gaps)
             })
             .unwrap_or_default();
 

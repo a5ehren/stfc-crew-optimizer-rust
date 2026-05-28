@@ -63,6 +63,21 @@ fn records_gap_for_unsupported_modifier_code() {
     assert_eq!(result.gaps[0].subject, "999999");
 }
 
+#[test]
+fn records_gap_for_live_modifier_source_without_static_effects() {
+    let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(br#"[{"type":"research","rid":"research-missing","level":1}]"#).unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert_eq!(result.gaps[0].code, "missing_static_modifier_effects");
+    assert_eq!(result.gaps[0].subject, "research-missing");
+}
+
 const FIXTURE_CATALOG: &str = r#"{
   "build_label": "combat-fixture",
   "hulls": {},

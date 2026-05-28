@@ -65,4 +65,29 @@ fn snapshot_row_components_accept_numbers_and_strings() {
     assert_eq!(sources.player_ships[0].component_ids[0], "1");
 }
 
+#[test]
+fn missing_live_ship_tier_or_level_blocks_projection_input() {
+    let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[{"type":"ship","psid":100,"hull_id":"hull-1","components":["armor-1","shield-1","engine-1","weapon-1"]}]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let sources = build_projection_sources(&snapshot, &catalog);
+
+    assert_eq!(sources.player_ships.len(), 0);
+    assert_eq!(
+        sources
+            .gaps
+            .iter()
+            .map(|gap| gap.code.as_str())
+            .collect::<Vec<_>>(),
+        ["missing_ship_tier", "missing_ship_level"]
+    );
+}
+
 const FIXTURE_CATALOG: &str = include_str!("fixtures/combat_static_catalog_fixture.json");

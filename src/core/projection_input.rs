@@ -53,9 +53,32 @@ pub fn build_projection_sources(
             ));
             continue;
         };
+        let tier = match integer_field(row, "tier") {
+            Some(tier) => tier,
+            None => {
+                gaps.push(gap(
+                    "missing_ship_tier",
+                    &player_ship_id,
+                    "ship row missing tier",
+                ));
+                -1
+            }
+        };
+        let level = match integer_field(row, "level") {
+            Some(level) => level,
+            None => {
+                gaps.push(gap(
+                    "missing_ship_level",
+                    &player_ship_id,
+                    "ship row missing level",
+                ));
+                -1
+            }
+        };
+        if tier < 0 || level < 0 {
+            continue;
+        }
 
-        let tier = integer_field(row, "tier").unwrap_or(1);
-        let level = integer_field(row, "level").unwrap_or(1);
         let component_ids = row
             .get("components")
             .and_then(Value::as_array)

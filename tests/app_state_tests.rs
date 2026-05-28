@@ -102,6 +102,27 @@ fn dashboard_reports_projection_readiness_from_loaded_state() {
     assert_eq!(model.combat_gap_count, 0);
 }
 
+#[test]
+fn dashboard_includes_live_modifier_readiness_gaps() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = AppHandle::load(
+        dir.path().join("snapshot.json"),
+        empty_catalog(),
+        "http://127.0.0.1:0/sync".to_string(),
+    );
+    let batch = parse_sync_body(
+        br#"[{"type":"research","rid":"research-not-in-combat-catalog","level":1}]"#,
+    )
+    .unwrap();
+    app.apply_batch(&batch, None).expect("snapshot saves");
+
+    let model = app.dashboard();
+
+    assert_eq!(model.combat_ready_ship_count, 0);
+    assert_eq!(model.combat_gap_count, 1);
+    assert!(model.combat_gaps[0].contains("missing_static_modifier_effects"));
+}
+
 fn empty_catalog() -> StaticCatalog {
     StaticCatalog {
         build_label: "test".to_string(),
