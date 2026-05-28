@@ -4,6 +4,7 @@ use crate::core::combat_model::{
     apply_shield_allocation, combat_triangle_mitigation, weapon_expected_raw_damage,
 };
 use crate::core::combat_modifiers::ModifierTotals;
+use crate::core::combat_static_catalog::HullType;
 use crate::core::combat_static_catalog::{CombatBaseStats, CombatStaticShip, CombatStaticWeapon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +48,8 @@ pub struct ProjectionRequest {
 pub fn project_single_target(
     request: ProjectionRequest,
 ) -> Result<ProjectionReport, ProjectionError> {
+    ensure_supported_hull_type("attacker", &request.attacker)?;
+    ensure_supported_hull_type("defender", &request.defender)?;
     if request.attacker.weapons.is_empty() {
         return Err(ProjectionError::NoAttackerWeapons);
     }
@@ -124,10 +127,38 @@ pub fn project_single_target(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProjectionError {
     #[error("attacker has no weapons")]
     NoAttackerWeapons,
+    #[error("unsupported {role} hull type {hull_id}")]
+    UnsupportedHullType { role: &'static str, hull_id: String },
+}
+
+fn ensure_supported_hull_type(
+    role: &'static str,
+    ship: &CombatStaticShip,
+) -> Result<(), ProjectionError> {
+    if is_supported_projection_hull_type(ship.hull.hull_type) {
+        Ok(())
+    } else {
+        Err(ProjectionError::UnsupportedHullType {
+            role,
+            hull_id: ship.hull.id.clone(),
+        })
+    }
+}
+
+fn is_supported_projection_hull_type(hull_type: HullType) -> bool {
+    matches!(
+        hull_type,
+        HullType::Armada
+            | HullType::Battleship
+            | HullType::Destroyer
+            | HullType::Explorer
+            | HullType::Interceptor
+            | HullType::Survey
+    )
 }
 
 fn weapon_fires_on_round(weapon: &CombatStaticWeapon, round: u32) -> bool {

@@ -1,6 +1,8 @@
 use stfc_crew_optimizer_rust::core::combat_modifiers::ModifierTotals;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
-use stfc_crew_optimizer_rust::core::projection::{project_single_target, ProjectionRequest};
+use stfc_crew_optimizer_rust::core::projection::{
+    project_single_target, ProjectionError, ProjectionRequest,
+};
 use stfc_crew_optimizer_rust::core::projection_input::build_projection_sources;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::sync_payload::parse_sync_body;
@@ -69,6 +71,37 @@ fn applies_damage_and_piercing_modifiers_to_projection() {
 
     assert!(boosted.rounds[0].raw_damage > baseline.rounds[0].raw_damage);
     assert!(boosted.rounds[0].mitigation < baseline.rounds[0].mitigation);
+}
+
+#[test]
+fn refuses_projection_for_unsupported_hull_type() {
+    let catalog = CombatStaticCatalog::from_json(
+        &FIXTURE_CATALOG.replace("HULLTYPE_EXPLORER", "HULLTYPE_UNKNOWN"),
+    )
+    .expect("catalog");
+    let attacker = catalog
+        .static_ship("player-hull", &[], 1, 1)
+        .expect("attacker");
+    let defender = catalog
+        .static_ship("hostile-hull", &[], 1, 1)
+        .expect("defender");
+
+    let err = project_single_target(ProjectionRequest {
+        attacker,
+        defender,
+        attacker_modifiers: ModifierTotals::default(),
+        defender_modifiers: ModifierTotals::default(),
+        max_rounds: 1,
+    })
+    .expect_err("unknown hull type is unsupported");
+
+    assert_eq!(
+        err,
+        ProjectionError::UnsupportedHullType {
+            role: "defender",
+            hull_id: "hostile-hull".to_string(),
+        }
+    );
 }
 
 const FIXTURE_CATALOG: &str = r#"{

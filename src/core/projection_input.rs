@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::combat_static_catalog::{
-    CombatStaticCatalog, CombatStaticCatalogError, CombatStaticShip,
+    CombatStaticCatalog, CombatStaticCatalogError, CombatStaticShip, HullType,
 };
 use crate::core::raw_snapshot::RawSnapshot;
 
@@ -86,14 +86,24 @@ pub fn build_projection_sources(
             .unwrap_or_default();
 
         match catalog.static_ship(&hull_id, &component_ids, tier, level) {
-            Ok(static_ship) => player_ships.push(PlayerShipProfile {
-                player_ship_id,
-                hull_id,
-                tier,
-                level,
-                component_ids,
-                static_ship,
-            }),
+            Ok(static_ship) => {
+                if !is_supported_projection_hull_type(static_ship.hull.hull_type) {
+                    gaps.push(gap(
+                        "unsupported_hull_type",
+                        &player_ship_id,
+                        &format!("unsupported static hull type for {hull_id}"),
+                    ));
+                    continue;
+                }
+                player_ships.push(PlayerShipProfile {
+                    player_ship_id,
+                    hull_id,
+                    tier,
+                    level,
+                    component_ids,
+                    static_ship,
+                });
+            }
             Err(error) => gaps.push(static_catalog_gap(&player_ship_id, error)),
         }
     }
@@ -136,4 +146,16 @@ fn value_to_string(value: &Value) -> Option<String> {
         Value::String(text) => Some(text.clone()),
         _ => None,
     }
+}
+
+fn is_supported_projection_hull_type(hull_type: HullType) -> bool {
+    matches!(
+        hull_type,
+        HullType::Armada
+            | HullType::Battleship
+            | HullType::Destroyer
+            | HullType::Explorer
+            | HullType::Interceptor
+            | HullType::Survey
+    )
 }

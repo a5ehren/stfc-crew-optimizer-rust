@@ -90,4 +90,43 @@ fn missing_live_ship_tier_or_level_blocks_projection_input() {
     );
 }
 
+#[test]
+fn unsupported_static_hull_type_blocks_projection_input() {
+    let catalog = CombatStaticCatalog::from_json(
+        r#"{
+          "build_label": "combat-fixture",
+          "hulls": {
+            "unknown-hull": {
+              "id": "unknown-hull",
+              "name": "Unknown Destroyer",
+              "hull_type": "HULLTYPE_UNKNOWN",
+              "default_component_ids": ["armor-1", "shield-1", "engine-1", "weapon-1"]
+            }
+          },
+          "components": {
+            "armor-1": {"id": "armor-1", "name": "Armor", "component_type": "COMPONENTTYPE_ARMOR", "hull_hp": 1000.0, "armor_plating": 200.0},
+            "shield-1": {"id": "shield-1", "name": "Shield", "component_type": "COMPONENTTYPE_SHIELD", "shield_hp": 500.0, "shield_absorption": 120.0, "shield_mitigation": 0.8},
+            "engine-1": {"id": "engine-1", "name": "Engine", "component_type": "COMPONENTTYPE_IMPULSE", "dodge": 70.0},
+            "weapon-1": {"id": "weapon-1", "name": "Weapon", "component_type": "COMPONENTTYPE_WEAPON", "weapon": {"minimum_damage": 100.0, "maximum_damage": 300.0, "shots": 2.0, "warm_up": 1, "cooldown": 2, "accuracy": 90.0, "penetration": 80.0, "modulation": 60.0, "crit_chance": 0.1, "crit_modifier": 1.5}}
+          },
+          "ship_tier_modifiers": {},
+          "modifier_effects": {}
+        }"#,
+    )
+    .expect("catalog");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[{"type":"ship","psid":100,"hull_id":"unknown-hull","tier":1,"level":1,"components":[]}]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let sources = build_projection_sources(&snapshot, &catalog);
+
+    assert_eq!(sources.player_ships.len(), 0);
+    assert_eq!(sources.gaps[0].code, "unsupported_hull_type");
+}
+
 const FIXTURE_CATALOG: &str = include_str!("fixtures/combat_static_catalog_fixture.json");
