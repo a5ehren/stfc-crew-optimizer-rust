@@ -158,8 +158,37 @@ fn SyncDashboardPanel(model: DashboardModel) -> Element {
             }
             CollapsibleContent { class: "sync-dashboard-content",
                 Overview { model: model.clone() }
+                CombatProjectionPanel {
+                    ready_ship_count: model.combat_ready_ship_count,
+                    gap_count: model.combat_gap_count,
+                    gaps: model.combat_gaps.clone(),
+                }
                 CountsPanel { counts: model.counts.clone() }
                 BuffSummaryPanel { groups: model.summary.groups.clone(), unresolved_sources: model.summary.unresolved_sources }
+            }
+        }
+    }
+}
+
+#[component]
+fn CombatProjectionPanel(ready_ship_count: usize, gap_count: usize, gaps: Vec<String>) -> Element {
+    rsx! {
+        section { class: "panel",
+            div { class: "panel-heading",
+                h2 { "Combat Projection" }
+            }
+            div { class: "stat-grid",
+                MetadataTile { label: "Ready Ships".to_string(), value: ready_ship_count.to_string() }
+                MetadataTile { label: "Readiness Gaps".to_string(), value: gap_count.to_string() }
+            }
+            if gaps.is_empty() {
+                p { class: "empty-state", "No combat projection gaps are available." }
+            } else {
+                ul { class: "detail-list",
+                    for gap in gaps.iter() {
+                        li { "{gap}" }
+                    }
+                }
             }
         }
     }

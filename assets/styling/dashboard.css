@@ -128,6 +128,27 @@ body {
     line-height: 1;
 }
 
+.stat-grid {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.stat-grid .metadata-tile {
+    grid-column: auto;
+}
+
+.detail-list {
+    color: #344154;
+    margin: 14px 0 0;
+    padding-left: 18px;
+}
+
+.detail-list li {
+    margin-bottom: 6px;
+    overflow-wrap: anywhere;
+}
+
 .panel {
     margin-bottom: 20px;
     padding: 18px;
@@ -688,6 +709,10 @@ td {
     }
 
     .group-metrics {
+        grid-template-columns: 1fr;
+    }
+
+    .stat-grid {
         grid-template-columns: 1fr;
     }
 }

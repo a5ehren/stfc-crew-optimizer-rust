@@ -87,6 +87,21 @@ fn searches_targets_and_optimizes_against_latest_snapshot() {
     assert!(report.missing_inputs.is_empty());
 }
 
+#[test]
+fn dashboard_reports_projection_readiness_from_loaded_state() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = AppHandle::load(
+        dir.path().join("snapshot.json"),
+        empty_catalog(),
+        "http://127.0.0.1:0/sync".to_string(),
+    );
+
+    let model = app.dashboard();
+
+    assert_eq!(model.combat_ready_ship_count, 0);
+    assert_eq!(model.combat_gap_count, 0);
+}
+
 fn empty_catalog() -> StaticCatalog {
     StaticCatalog {
         build_label: "test".to_string(),

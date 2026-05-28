@@ -4,8 +4,10 @@ use std::sync::{Arc, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::core::buff_summary::{build_buff_summary, BuffSummary};
+use crate::core::combat_static_catalog::CombatStaticCatalog;
 use crate::core::optimizer::{optimize, OptimizationReport, OptimizationRequest};
 use crate::core::player_profile::PlayerProfile;
+use crate::core::projection_input::build_projection_sources;
 use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::snapshot_store::{load_snapshot, save_snapshot, SnapshotStoreError};
 use crate::core::static_catalog::{StaticCatalog, TargetFamily, TargetSpec};
@@ -20,6 +22,9 @@ pub struct DashboardModel {
     pub catalog_label: String,
     pub counts: Vec<(String, usize)>,
     pub summary: BuffSummary,
+    pub combat_ready_ship_count: usize,
+    pub combat_gap_count: usize,
+    pub combat_gaps: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -87,6 +92,22 @@ impl AppHandle {
             .map(|(row_type, rows)| (row_type.clone(), rows.len()))
             .collect::<Vec<_>>();
         counts.sort_by(|a, b| a.0.cmp(&b.0));
+        let combat_readiness = self
+            .combat_catalog()
+            .map(|catalog| build_projection_sources(&guard.snapshot, &catalog));
+        let combat_ready_ship_count = combat_readiness
+            .as_ref()
+            .map(|readiness| readiness.player_ships.len())
+            .unwrap_or(0);
+        let combat_gaps = combat_readiness
+            .map(|readiness| {
+                readiness
+                    .gaps
+                    .into_iter()
+                    .map(|gap| format!("{}: {} ({})", gap.code, gap.subject, gap.detail))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
 
         DashboardModel {
             receiver_url: self.receiver_url.clone(),
@@ -96,6 +117,9 @@ impl AppHandle {
             catalog_label: catalog_label(&self.catalog),
             counts,
             summary: build_buff_summary(&guard.snapshot, &self.catalog),
+            combat_ready_ship_count,
+            combat_gap_count: combat_gaps.len(),
+            combat_gaps,
         }
     }
 
@@ -111,6 +135,10 @@ impl AppHandle {
         let guard = self.inner.read().expect("app state lock poisoned");
         let profile = PlayerProfile::from_snapshot(&guard.snapshot, &self.catalog);
         optimize(&self.catalog, &profile, request)
+    }
+
+    fn combat_catalog(&self) -> Option<CombatStaticCatalog> {
+        None
     }
 }
 
