@@ -1,6 +1,7 @@
 pub mod app_state;
 pub mod buff_summary;
 pub mod combat_model;
+pub mod combat_modifiers;
 pub mod combat_static_catalog;
 pub mod optimizer;
 pub mod player_profile;
