@@ -88,6 +88,10 @@ pub struct CombatBaseStats {
     pub shield_piercing: f64,
     #[serde(default)]
     pub hull_piercing: f64,
+    #[serde(default)]
+    pub crit_chance: f64,
+    #[serde(default)]
+    pub crit_modifier: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -219,6 +223,8 @@ impl CombatBaseStats {
         self.armor_piercing += other.armor_piercing;
         self.shield_piercing += other.shield_piercing;
         self.hull_piercing += other.hull_piercing;
+        self.crit_chance += other.crit_chance;
+        self.crit_modifier += other.crit_modifier;
     }
 
     fn add_weapon(&mut self, weapon: &CombatStaticWeapon) {

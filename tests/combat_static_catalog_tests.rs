@@ -1,6 +1,164 @@
 use stfc_crew_optimizer_rust::core::combat_static_catalog::{CombatStaticCatalog, HullType};
 
 #[test]
+fn generator_parses_decoded_static_shapes() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = temp.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded static dir");
+
+    std::fs::write(
+        decoded_dir.join("HullSpecs.json"),
+        r#"{
+          "hullSpecs": {
+            "hull-1": {
+              "id": "hull-1",
+              "type": "HULLTYPE_BATTLESHIP",
+              "componentDefaults": ["armor-1", "shield-1", "engine-1", "weapon-1"],
+              "idRefs": { "locaId": "hull-name" }
+            }
+          }
+        }"#,
+    )
+    .expect("write hull specs");
+    std::fs::write(
+        decoded_dir.join("ComponentSpecs.json"),
+        r#"{
+          "componentSpecs": {
+            "armor-1": {
+              "id": "armor-1",
+              "armorSpec": { "hp": "1000", "plating": "200" }
+            },
+            "shield-1": {
+              "id": "shield-1",
+              "shieldSpec": { "hp": "500", "absorption": "120", "mitigation": "0.8" }
+            },
+            "engine-1": {
+              "id": "engine-1",
+              "impulseSpec": { "dodge": "70" }
+            },
+            "weapon-1": {
+              "id": "weapon-1",
+              "weaponSpec": {
+                "attack": {
+                  "minimumDamage": "100",
+                  "maximumDamage": "300",
+                  "shots": "2",
+                  "warmUp": "1",
+                  "coolDown": "2",
+                  "accuracy": "90",
+                  "penetration": "80",
+                  "modulation": "60",
+                  "critChance": "0.1",
+                  "critModifier": "1.5"
+                }
+              }
+            }
+          }
+        }"#,
+    )
+    .expect("write component specs");
+    std::fs::write(
+        decoded_dir.join("ShipTierSpecs.json"),
+        r#"{
+          "shipTierSpecs": {
+            "hull-1": {
+              "tierStatModifiers": {
+                "2": {
+                  "tier": 2,
+                  "statModifiers": {
+                    "60": "25",
+                    "61": "100",
+                    "11": "7",
+                    "-3": "10",
+                    "-2": "12",
+                    "6": "9",
+                    "7": "8",
+                    "8": "6",
+                    "9": "0.2",
+                    "10": "1.7"
+                  }
+                }
+              }
+            }
+          }
+        }"#,
+    )
+    .expect("write ship tier specs");
+    std::fs::write(
+        decoded_dir.join("ShipBonusBuffSpecs.json"),
+        r#"{
+          "shipBonusSpecs": {
+            "bonus-1": {
+              "buffId": "bonus-1",
+              "modifierCode": "61",
+              "op": "BUFFOPERATION_ADD",
+              "rankedBuffValues": ["5", "10"],
+              "showPercentage": false,
+              "idRefs": { "locaId": "bonus-name" }
+            }
+          }
+        }"#,
+    )
+    .expect("write ship bonus specs");
+
+    let out_path = temp.path().join("combat.compact.json");
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_build_combat_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run generator");
+    assert!(status.success());
+
+    let json = std::fs::read_to_string(out_path).expect("read generated catalog");
+    let catalog = CombatStaticCatalog::from_json(&json).expect("generated catalog parses");
+
+    assert_eq!(
+        catalog.hulls["hull-1"].default_component_ids,
+        ["armor-1", "shield-1", "engine-1", "weapon-1"]
+    );
+    assert_eq!(catalog.components["armor-1"].stats.hull_hp, 1000.0);
+    assert_eq!(catalog.components["armor-1"].stats.armor_plating, 200.0);
+    assert_eq!(catalog.components["shield-1"].stats.shield_hp, 500.0);
+    assert_eq!(
+        catalog.components["shield-1"].stats.shield_absorption,
+        120.0
+    );
+    assert_eq!(catalog.components["shield-1"].stats.shield_mitigation, 0.8);
+    assert_eq!(catalog.components["engine-1"].stats.dodge, 70.0);
+
+    let weapon = catalog.components["weapon-1"]
+        .weapon
+        .as_ref()
+        .expect("weapon parsed");
+    assert_eq!(weapon.minimum_damage, 100.0);
+    assert_eq!(weapon.maximum_damage, 300.0);
+    assert_eq!(weapon.shots, 2.0);
+    assert_eq!(weapon.warm_up, 1);
+    assert_eq!(weapon.cooldown, 2);
+    assert_eq!(weapon.accuracy, 90.0);
+    assert_eq!(weapon.penetration, 80.0);
+    assert_eq!(weapon.modulation, 60.0);
+    assert_eq!(weapon.crit_chance, 0.1);
+    assert_eq!(weapon.crit_modifier, 1.5);
+
+    let tier = &catalog.ship_tier_modifiers["hull-1"]["2"];
+    assert_eq!(tier.shield_hp, 25.0);
+    assert_eq!(tier.hull_hp, 100.0);
+    assert_eq!(tier.dodge, 7.0);
+    assert_eq!(tier.armor_plating, 10.0);
+    assert_eq!(tier.shield_absorption, 12.0);
+    assert_eq!(tier.accuracy, 9.0);
+    assert_eq!(tier.armor_piercing, 8.0);
+    assert_eq!(tier.shield_piercing, 6.0);
+    assert_eq!(tier.crit_chance, 0.2);
+    assert_eq!(tier.crit_modifier, 1.7);
+
+    let effects = &catalog.modifier_effects["bonus-1"];
+    assert_eq!(effects[0].modifier_code, "61");
+    assert_eq!(effects[0].values, [5.0, 10.0]);
+}
+
+#[test]
 fn resolves_static_ship_from_synced_hull_components_tier_and_level() {
     let catalog = CombatStaticCatalog::from_json(FIXTURE).expect("fixture catalog parses");
 

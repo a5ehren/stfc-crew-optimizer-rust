@@ -44,6 +44,8 @@ struct CompactBaseStats {
     armor_piercing: f64,
     shield_piercing: f64,
     hull_piercing: f64,
+    crit_chance: f64,
+    crit_modifier: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,6 +183,7 @@ fn collect_hulls(value: &Value, stats: &mut GenerationStats) -> BTreeMap<String,
                     &[
                         "default_component_ids",
                         "defaultComponentIds",
+                        "componentDefaults",
                         "componentIds",
                         "components",
                     ],
@@ -214,9 +217,9 @@ fn collect_components(
             component,
             &["component_type", "componentType", "type", "componentClass"],
         )
-        .unwrap_or("COMPONENTTYPE_UNKNOWN");
+        .unwrap_or_else(|| infer_component_type(component));
         let name = source_name(component, id);
-        let stats_row = base_stats(component);
+        let stats_row = component_stats(component);
         let weapon = is_weapon_type(component_type)
             .then(|| weapon_stats(id, &name, component))
             .flatten()
@@ -267,6 +270,22 @@ fn collect_ship_tiers(
             }
         }
 
+        if let Some(tier_modifiers) = tier_row.get("tierStatModifiers").and_then(Value::as_object) {
+            for (tier, tier_value) in tier_modifiers {
+                let Some(stat_modifiers) =
+                    tier_value.get("statModifiers").and_then(Value::as_object)
+                else {
+                    stats.malformed_tiers += 1;
+                    continue;
+                };
+                catalog
+                    .ship_tier_modifiers
+                    .entry(hull_id.to_string())
+                    .or_default()
+                    .insert(tier.to_string(), stats_from_codes(stat_modifiers));
+            }
+        }
+
         if let Some(tiers) = tier_row.get("tiers").and_then(Value::as_array) {
             for tier in tiers {
                 let Some(tier_id) = integer_field(tier, &["tier", "tierId", "level"]) else {
@@ -301,6 +320,7 @@ fn collect_effect_table(
             "researchProjects",
             "starbaseBuffsSpecs",
             "forbiddenTechBuffsSpecs",
+            "shipBonusSpecs",
             "shipBonusBuffSpecs",
             "shipLevelUpBonusBuffsSpecs",
             "buffs",
@@ -347,6 +367,7 @@ fn effect_lookup(value: &Value) -> BTreeMap<String, &Value> {
             "researchEffects",
             "starbaseBuffsSpecs",
             "forbiddenTechBuffsSpecs",
+            "shipBonusSpecs",
             "shipBonusBuffSpecs",
             "shipLevelUpBonusBuffsSpecs",
             "buffs",
@@ -428,16 +449,63 @@ fn base_stats(value: &Value) -> CompactBaseStats {
         armor_piercing: number_field(value, &["armor_piercing", "armorPiercing", "penetration"]),
         shield_piercing: number_field(value, &["shield_piercing", "shieldPiercing", "modulation"]),
         hull_piercing: number_field(value, &["hull_piercing", "hullPiercing"]),
+        crit_chance: number_field(value, &["crit_chance", "critChance"]),
+        crit_modifier: number_field(value, &["crit_modifier", "critModifier"]),
     }
 }
 
+fn component_stats(value: &Value) -> CompactBaseStats {
+    let mut stats = base_stats(value);
+    if let Some(armor) = value.get("armorSpec") {
+        stats.hull_hp += number_field(armor, &["hp"]);
+        stats.armor_plating += number_field(armor, &["plating"]);
+    }
+    if let Some(shield) = value.get("shieldSpec") {
+        stats.shield_hp += number_field(shield, &["hp"]);
+        stats.shield_absorption += number_field(shield, &["absorption"]);
+        stats.shield_mitigation += number_field(shield, &["mitigation"]);
+    }
+    if let Some(impulse) = value.get("impulseSpec") {
+        stats.dodge += number_field(impulse, &["dodge"]);
+    }
+    stats
+}
+
+fn stats_from_codes(stat_modifiers: &serde_json::Map<String, Value>) -> CompactBaseStats {
+    let mut stats = CompactBaseStats::default();
+    for (code, value) in stat_modifiers {
+        let amount = number_value(value).unwrap_or_default();
+        match code.as_str() {
+            "60" => stats.shield_hp += amount,
+            "61" => stats.hull_hp += amount,
+            "11" => stats.dodge += amount,
+            "-3" | "12" => stats.armor_plating += amount,
+            "-2" | "13" => stats.shield_absorption += amount,
+            "6" => stats.accuracy += amount,
+            "7" => stats.armor_piercing += amount,
+            "8" => stats.shield_piercing += amount,
+            "9" => stats.crit_chance += amount,
+            "10" => stats.crit_modifier += amount,
+            _ => {}
+        }
+    }
+    stats
+}
+
 fn weapon_stats(id: &str, name: &str, value: &Value) -> Option<CompactWeapon> {
-    nested_value(value, &["weapon", "weaponStats"])
-        .map(|weapon| weapon_from_value(id, name, weapon))
+    value
+        .get("weaponSpec")
+        .and_then(|weapon| weapon.get("attack"))
+        .map(|attack| weapon_from_value(id, name, attack))
         .or_else(|| {
-            (number_field(value, &["minimum_damage", "minimumDamage", "minDamage"]) > 0.0
-                || number_field(value, &["maximum_damage", "maximumDamage", "maxDamage"]) > 0.0)
-                .then(|| weapon_from_value(id, name, value))
+            nested_value(value, &["weapon", "weaponStats"])
+                .map(|weapon| weapon_from_value(id, name, weapon))
+                .or_else(|| {
+                    (number_field(value, &["minimum_damage", "minimumDamage", "minDamage"]) > 0.0
+                        || number_field(value, &["maximum_damage", "maximumDamage", "maxDamage"])
+                            > 0.0)
+                        .then(|| weapon_from_value(id, name, value))
+                })
         })
 }
 
@@ -461,7 +529,7 @@ fn weapon_from_value(id: &str, name: &str, value: &Value) -> CompactWeapon {
 fn numeric_values(values: &[Value], stats: &mut GenerationStats) -> Option<Vec<f64>> {
     let mut parsed = Vec::with_capacity(values.len());
     for value in values {
-        let Some(number) = value.as_f64() else {
+        let Some(number) = number_value(value) else {
             stats.malformed_value_entries += 1;
             stats.malformed_effects += 1;
             return None;
@@ -513,12 +581,12 @@ fn bool_field(value: &Value, names: &[&str]) -> Option<bool> {
 fn number_field(value: &Value, names: &[&str]) -> f64 {
     names
         .iter()
-        .find_map(|name| nested_value(value, &[*name]).and_then(Value::as_f64))
+        .find_map(|name| nested_value(value, &[*name]).and_then(number_value))
         .or_else(|| {
             value.get("attributes").and_then(|attributes| {
                 names
                     .iter()
-                    .find_map(|name| nested_value(attributes, &[*name]).and_then(Value::as_f64))
+                    .find_map(|name| nested_value(attributes, &[*name]).and_then(number_value))
             })
         })
         .unwrap_or_default()
@@ -527,7 +595,7 @@ fn number_field(value: &Value, names: &[&str]) -> f64 {
 fn integer_field(value: &Value, names: &[&str]) -> Option<i64> {
     names
         .iter()
-        .find_map(|name| nested_value(value, &[*name]).and_then(Value::as_i64))
+        .find_map(|name| nested_value(value, &[*name]).and_then(integer_value))
 }
 
 fn nested_value<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Value> {
@@ -536,4 +604,32 @@ fn nested_value<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Value> {
 
 fn is_weapon_type(component_type: &str) -> bool {
     component_type == "COMPONENTTYPE_WEAPON"
+}
+
+fn infer_component_type(component: &Value) -> &'static str {
+    if component.get("armorSpec").is_some() {
+        "COMPONENTTYPE_ARMOR"
+    } else if component.get("shieldSpec").is_some() {
+        "COMPONENTTYPE_SHIELD"
+    } else if component.get("impulseSpec").is_some() {
+        "COMPONENTTYPE_IMPULSE"
+    } else if component.get("warpSpec").is_some() {
+        "COMPONENTTYPE_WARP"
+    } else if component.get("weaponSpec").is_some() {
+        "COMPONENTTYPE_WEAPON"
+    } else {
+        "COMPONENTTYPE_UNKNOWN"
+    }
+}
+
+fn number_value(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|value| value.parse::<f64>().ok()))
+}
+
+fn integer_value(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|value| value.parse::<i64>().ok()))
 }
