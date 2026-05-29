@@ -48,6 +48,18 @@ That file is not a history log. Each accepted sync merges into the current snaps
 
 The app embeds a compiled static catalog. When rebuilding it from decoded static data, place an optional `OptimizerCatalog.json` file beside the decoded static JSON files to provide optimizer targets, ships, officers, and `game_data_version`.
 
+The builder still reads decoded `LocalizationCacheData.json` when it is present. To use the STFC CDN localization cache files instead, pass the cache directory and language:
+
+```bash
+cargo run --bin build_static_catalog -- \
+  <decoded-static-dir> \
+  src/static_catalog/catalog.compact.json \
+  --stfc-localization-cache-dir data/stfc-localization-cache \
+  --stfc-language fr
+```
+
+The cache-aware path uses the STFC ship and officer lookup rules for `idRefs.locaId`, including ship fallback keys such as `marauder_name_only_{locaId}` and officer keys such as `officer_name_{locaId}`.
+
 ## STFC Localization
 
 The core localization client fetches STFC CDN translation categories individually for `ships`, `officer_names`, and `officer_short_names`. It writes cache files by language, category, and response version, for example:

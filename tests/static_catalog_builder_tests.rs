@@ -276,6 +276,165 @@ fn builder_uses_localized_hull_names_before_internal_tokens() {
     assert_eq!(catalog["ships"][0]["display_name"], "Hijacked Mayflower");
 }
 
+#[test]
+fn builder_uses_stfc_localization_cache_for_ships_and_officers() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    let cache_dir = dir.path().join("stfc-localization-cache");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    std::fs::create_dir(&cache_dir).expect("cache dir");
+    write_base_static_files(&decoded_dir);
+    write_stfc_localization_cache(
+        &cache_dir,
+        "fr",
+        "ships",
+        json!({
+            "823": "OISEAU-DE-PROIE ÉCLAIREUR",
+            "ship_name_823": "wrong order",
+            "marauder_name_only_45031": "Chrysalide actienne"
+        }),
+    );
+    write_stfc_localization_cache(
+        &cache_dir,
+        "fr",
+        "officer_names",
+        json!({
+            "officer_name_54002": "Capitaine test"
+        }),
+    );
+    write_stfc_localization_cache(&cache_dir, "fr", "officer_short_names", json!({}));
+    write_json(
+        decoded_dir.join("HullSpecs.json"),
+        json!({
+            "hullSpecs": {
+                "100": {
+                    "id": "100",
+                    "idStr": "Hull_L39_Interceptor_Brg_Tactical_Cube",
+                    "name": "Hull_L39_Interceptor_Brg_Tactical_Cube",
+                    "type": "HULLTYPE_INTERCEPTOR",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "34", "locaId": "823"},
+                    "componentDefaults": ["201", "202", "203", "204"]
+                },
+                "200": {
+                    "id": "200",
+                    "idStr": "Hull_G5_Survey_None_ActianChrysalis",
+                    "name": "Hull_G5_Survey_None_ActianChrysalis",
+                    "type": "HULLTYPE_SURVEY",
+                    "ratingMax": 4000.0,
+                    "idRefs": {"artId": "35", "locaId": "45031"},
+                    "componentDefaults": ["201", "202", "203", "204"]
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("ComponentSpecs.json"),
+        json!({
+            "componentSpecs": {
+                "201": {"id": "201", "weaponSpec": {"attack": {"minimumDamage": 100.0, "maximumDamage": 140.0, "shots": 2.0}}},
+                "202": {"id": "202", "armorSpec": {"hp": 1000.0, "plating": 25.0}},
+                "203": {"id": "203", "shieldSpec": {"hp": 1500.0, "absorption": 12.0}},
+                "204": {"id": "204", "impulseSpec": {"dodge": 18.0}}
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("OfficerSpecs.json"),
+        json!({
+            "officerSpecs": {
+                "54002": {
+                    "id": "54002",
+                    "officerType": "OFFICERTYPE_REGULAROFFICER",
+                    "attack": 10,
+                    "defense": 20,
+                    "health": 30,
+                    "idRefs": {"artId": "-1", "locaId": "54002"}
+                }
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .arg("--stfc-localization-cache-dir")
+        .arg(&cache_dir)
+        .arg("--stfc-language")
+        .arg("fr")
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    assert_eq!(
+        catalog["targets"][0]["family_name"],
+        "OISEAU-DE-PROIE ÉCLAIREUR"
+    );
+    assert_eq!(
+        catalog["targets"][0]["display_name"],
+        "OISEAU-DE-PROIE ÉCLAIREUR 39"
+    );
+    assert_eq!(catalog["ships"][0]["display_name"], "Chrysalide actienne");
+    assert_eq!(catalog["officers"][0]["display_name"], "Capitaine test");
+}
+
+#[test]
+fn builder_uses_existing_localization_cache_for_officer_loca_ids() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("LocalizationCacheData.json"),
+        json!({
+            "language": "en",
+            "categories": {
+                "1": {
+                    "info": {"name": "officer_names"},
+                    "translations": {
+                        "officer_name_54002": {
+                            "key": "officer_name_54002",
+                            "text": "Localized Captain"
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("OfficerSpecs.json"),
+        json!({
+            "officerSpecs": {
+                "54002": {
+                    "id": "54002",
+                    "officerType": "OFFICERTYPE_REGULAROFFICER",
+                    "attack": 10,
+                    "defense": 20,
+                    "health": 30,
+                    "idRefs": {"artId": "-1", "locaId": "54002"}
+                }
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    assert_eq!(catalog["officers"][0]["display_name"], "Localized Captain");
+}
+
 fn write_base_static_files(decoded_dir: &std::path::Path) {
     write_json(
         decoded_dir.join("ResearchSpecs.json"),
@@ -301,4 +460,21 @@ fn write_json(path: impl AsRef<std::path::Path>, value: Value) {
         serde_json::to_vec_pretty(&value).expect("serialize fixture"),
     )
     .expect("write fixture");
+}
+
+fn write_stfc_localization_cache(
+    cache_dir: &std::path::Path,
+    language: &str,
+    category: &str,
+    entries: Value,
+) {
+    write_json(
+        cache_dir.join(format!("{language}-{category}-4.87.1.json")),
+        json!({
+            "version": "4.87.1",
+            "language": language,
+            "category": category,
+            "entries": entries
+        }),
+    );
 }

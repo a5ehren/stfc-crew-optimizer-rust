@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use stfc_crew_optimizer_rust::core::static_catalog::{OfficerSpec, ShipSpec, TargetSpec};
+use stfc_crew_optimizer_rust::core::stfc_localization::{
+    StfcLanguage, StfcLocalization, StfcLocalizationClient,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CompactCatalog {
@@ -41,16 +44,23 @@ struct OptimizerCatalogOverlay {
     officers: Vec<OfficerSpec>,
 }
 
+struct BuildArgs {
+    decoded_dir: PathBuf,
+    out_path: PathBuf,
+    stfc_language: StfcLanguage,
+    stfc_localization_cache_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+struct CatalogLocalization {
+    language: StfcLanguage,
+    legacy: BTreeMap<String, String>,
+    stfc: StfcLocalization,
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let decoded_dir = PathBuf::from(
-        args.next()
-            .expect("usage: build_static_catalog <decoded-static-dir> <out-json>"),
-    );
-    let out_path = PathBuf::from(
-        args.next()
-            .expect("usage: build_static_catalog <decoded-static-dir> <out-json>"),
-    );
+    let args = parse_args()?;
+    let decoded_dir = &args.decoded_dir;
 
     let research_specs = read_json(&decoded_dir.join("ResearchSpecs.json"))?;
     let starbase_buffs = read_json(&decoded_dir.join("StarbaseBuffs.json"))?;
@@ -86,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         officers: Vec::new(),
     };
     let mut stats = GenerationStats::default();
+    let localization = load_localization_index(&args)?;
 
     add_research(
         &mut catalog,
@@ -100,14 +111,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         forbidden_tech_buff_specs,
         &mut stats,
     );
-    add_hostile_targets_from_decoded(&mut catalog, &decoded_dir, &mut stats)?;
-    add_officers_from_decoded(&mut catalog, &decoded_dir, &mut stats)?;
-    apply_optimizer_overlay(&mut catalog, &decoded_dir)?;
+    add_hostile_targets_from_decoded(&mut catalog, decoded_dir, &localization, &mut stats)?;
+    add_officers_from_decoded(&mut catalog, decoded_dir, &localization, &mut stats)?;
+    apply_optimizer_overlay(&mut catalog, decoded_dir)?;
 
     let json = serde_json::to_string_pretty(&catalog)?;
-    std::fs::write(out_path, json)?;
+    std::fs::write(&args.out_path, json)?;
     stats.print_summary(&catalog);
     Ok(())
+}
+
+fn parse_args() -> Result<BuildArgs, Box<dyn std::error::Error>> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.len() < 2 {
+        return Err(invalid_input(
+            "usage: build_static_catalog <decoded-static-dir> <out-json> [--stfc-localization-cache-dir <dir>] [--stfc-language <code>]",
+        ));
+    }
+
+    let mut parsed = BuildArgs {
+        decoded_dir: PathBuf::from(&args[0]),
+        out_path: PathBuf::from(&args[1]),
+        stfc_language: StfcLanguage::En,
+        stfc_localization_cache_dir: None,
+    };
+    let mut index = 2;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--stfc-localization-cache-dir" | "--localization-cache-dir" => {
+                index += 1;
+                let Some(path) = args.get(index) else {
+                    return Err(invalid_input(
+                        "--stfc-localization-cache-dir requires a directory path",
+                    ));
+                };
+                parsed.stfc_localization_cache_dir = Some(PathBuf::from(path));
+            }
+            "--stfc-language" | "--language" => {
+                index += 1;
+                let Some(code) = args.get(index) else {
+                    return Err(invalid_input("--stfc-language requires a language code"));
+                };
+                parsed.stfc_language = StfcLanguage::from_code(code).ok_or_else(|| {
+                    invalid_input(format!("unsupported STFC localization language: {code}"))
+                })?;
+            }
+            other => return Err(invalid_input(format!("unknown argument: {other}"))),
+        }
+        index += 1;
+    }
+
+    Ok(parsed)
+}
+
+fn invalid_input(message: impl Into<String>) -> Box<dyn std::error::Error> {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, message.into()).into()
 }
 
 fn read_json(path: &Path) -> Result<Value, Box<dyn std::error::Error>> {
@@ -118,6 +176,7 @@ fn read_json(path: &Path) -> Result<Value, Box<dyn std::error::Error>> {
 fn add_hostile_targets_from_decoded(
     catalog: &mut CompactCatalog,
     decoded_dir: &Path,
+    localization: &CatalogLocalization,
     stats: &mut GenerationStats,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let hull_specs_path = decoded_dir.join("HullSpecs.json");
@@ -131,11 +190,10 @@ fn add_hostile_targets_from_decoded(
     let hull_specs = required_object(&hull_specs, "HullSpecs.json", "hullSpecs")?;
     let component_specs =
         required_object(&component_specs, "ComponentSpecs.json", "componentSpecs")?;
-    let localization = load_localization_index(decoded_dir)?;
 
     let mut targets = hull_specs
         .values()
-        .filter_map(|hull| target_from_hull(hull, component_specs, &localization, stats))
+        .filter_map(|hull| target_from_hull(hull, component_specs, localization, stats))
         .collect::<Vec<_>>();
     targets.sort_by(|a, b| {
         a.family_name
@@ -150,7 +208,7 @@ fn add_hostile_targets_from_decoded(
 
     let mut ships = hull_specs
         .values()
-        .filter_map(|hull| ship_from_hull(hull, component_specs, &localization))
+        .filter_map(|hull| ship_from_hull(hull, component_specs, localization))
         .collect::<Vec<_>>();
     ships.sort_by(|a, b| {
         a.display_name
@@ -167,6 +225,7 @@ fn add_hostile_targets_from_decoded(
 fn add_officers_from_decoded(
     catalog: &mut CompactCatalog,
     decoded_dir: &Path,
+    localization: &CatalogLocalization,
     stats: &mut GenerationStats,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let officer_specs_path = decoded_dir.join("OfficerSpecs.json");
@@ -184,7 +243,15 @@ fn add_officers_from_decoded(
     let portrait_names = crew_portrait_display_names();
     let mut officers = officer_specs
         .values()
-        .filter_map(|officer| officer_from_spec(officer, &ability_specs, &portrait_names, stats))
+        .filter_map(|officer| {
+            officer_from_spec(
+                officer,
+                &ability_specs,
+                &portrait_names,
+                localization,
+                stats,
+            )
+        })
         .collect::<Vec<_>>();
     officers.sort_by(|a, b| {
         a.display_name
@@ -211,6 +278,23 @@ fn read_optional_object(
 }
 
 fn load_localization_index(
+    args: &BuildArgs,
+) -> Result<CatalogLocalization, Box<dyn std::error::Error>> {
+    let legacy = load_legacy_localization_index(&args.decoded_dir)?;
+    let stfc = if let Some(cache_dir) = args.stfc_localization_cache_dir.as_deref() {
+        load_stfc_localization(cache_dir, args.stfc_language)?
+    } else {
+        StfcLocalization::default()
+    };
+
+    Ok(CatalogLocalization {
+        language: args.stfc_language,
+        legacy,
+        stfc,
+    })
+}
+
+fn load_legacy_localization_index(
     decoded_dir: &Path,
 ) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
     let path = decoded_dir.join("LocalizationCacheData.json");
@@ -242,6 +326,52 @@ fn load_localization_index(
     }
 
     Ok(translations)
+}
+
+fn load_stfc_localization(
+    cache_dir: &Path,
+    language: StfcLanguage,
+) -> Result<StfcLocalization, Box<dyn std::error::Error>> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    Ok(runtime.block_on(async {
+        StfcLocalizationClient::new(cache_dir)
+            .load_or_fetch_language(language)
+            .await
+    })?)
+}
+
+impl CatalogLocalization {
+    fn ship_name(&self, loca_id: &str) -> Option<String> {
+        self.stfc
+            .ship_name(self.language, loca_id)
+            .map(str::to_string)
+            .or_else(|| {
+                self.lookup_legacy([
+                    loca_id.to_string(),
+                    format!("ship_name_{loca_id}"),
+                    format!("ship_{loca_id}"),
+                    format!("marauder_name_only_{loca_id}"),
+                ])
+            })
+    }
+
+    fn officer_name(&self, loca_id: &str) -> Option<String> {
+        self.stfc
+            .officer_name(self.language, loca_id)
+            .map(str::to_string)
+            .or_else(|| {
+                self.lookup_legacy([format!("officer_name_{loca_id}"), loca_id.to_string()])
+            })
+    }
+
+    fn lookup_legacy<const N: usize>(&self, keys: [String; N]) -> Option<String> {
+        keys.into_iter().find_map(|key| {
+            self.legacy
+                .get(&key)
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+        })
+    }
 }
 
 fn fallback_localization_index() -> BTreeMap<String, String> {
@@ -280,7 +410,7 @@ fn apply_optimizer_overlay(
 fn target_from_hull(
     hull: &Value,
     component_specs: &Map<String, Value>,
-    localization: &BTreeMap<String, String>,
+    localization: &CatalogLocalization,
     stats: &mut GenerationStats,
 ) -> Option<TargetSpec> {
     let id = scalar_string(hull.get("id")).or_else(|| scalar_string(hull.get("idStr")))?;
@@ -350,7 +480,7 @@ fn target_from_hull(
 fn ship_from_hull(
     hull: &Value,
     component_specs: &Map<String, Value>,
-    localization: &BTreeMap<String, String>,
+    localization: &CatalogLocalization,
 ) -> Option<ShipSpec> {
     let id = scalar_string(hull.get("id")).or_else(|| scalar_string(hull.get("idStr")))?;
     let id_str = hull
@@ -400,6 +530,7 @@ fn officer_from_spec(
     officer: &Value,
     ability_specs: &Map<String, Value>,
     portrait_names: &BTreeMap<String, String>,
+    localization: &CatalogLocalization,
     stats: &mut GenerationStats,
 ) -> Option<OfficerSpec> {
     if officer.get("officerType").and_then(Value::as_str) == Some("OFFICERTYPE_COMMANDER") {
@@ -412,23 +543,26 @@ fn officer_from_spec(
         .pointer("/idRefs/artId")
         .and_then(|value| scalar_string(Some(value)))
         .filter(|art_id| art_id != "-1");
-    let display_name = officer
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .map(humanize_readable_name)
+    let loca_id = officer
+        .pointer("/idRefs/locaId")
+        .and_then(|value| scalar_string(Some(value)));
+    let display_name = loca_id
+        .as_deref()
+        .and_then(|loca_id| localization.officer_name(loca_id))
+        .or_else(|| {
+            officer
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .map(humanize_readable_name)
+        })
         .or_else(|| portrait_names.get(&id).cloned())
         .or_else(|| {
             portrait_art_id
                 .as_ref()
                 .and_then(|art_id| portrait_names.get(art_id).cloned())
         })
-        .or_else(|| {
-            officer
-                .pointer("/idRefs/locaId")
-                .and_then(|value| scalar_string(Some(value)))
-                .map(|loca_id| format!("Officer {loca_id}"))
-        })
+        .or_else(|| loca_id.map(|loca_id| format!("Officer {loca_id}")))
         .unwrap_or_else(|| format!("Officer {id}"));
     let attack = scalar_f64(officer.get("attack")).unwrap_or_default();
     let defense = scalar_f64(officer.get("defense")).unwrap_or_default();
@@ -607,14 +741,11 @@ fn faction_from_hull_name(id_str: &str) -> String {
     }
 }
 
-fn localized_hull_name(hull: &Value, localization: &BTreeMap<String, String>) -> Option<String> {
+fn localized_hull_name(hull: &Value, localization: &CatalogLocalization) -> Option<String> {
     let loca_id = hull
         .pointer("/idRefs/locaId")
         .and_then(|value| scalar_string(Some(value)))?;
-    localization
-        .get(&loca_id)
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.trim().is_empty())
+    localization.ship_name(&loca_id)
 }
 
 fn target_family_name(raw_name: &str, id_str: &str) -> String {
