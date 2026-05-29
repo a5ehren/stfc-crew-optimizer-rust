@@ -1,14 +1,116 @@
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+
+use fluent_templates::fluent_bundle::FluentValue;
+use fluent_templates::{static_loader, Loader};
+use unic_langid::langid;
+
+static_loader! {
+    static LOCALES = {
+        locales: "./locales",
+        fallback_language: "en",
+        customise: |bundle| bundle.set_use_isolating(false),
+    };
+}
+
+const LOCALES_UNDER_TEST: &[&str] = &[
+    "en", "fr", "de", "it", "es", "pt", "tr", "ru", "ja", "ko", "zh-CN", "zh-HK",
+];
 
 #[test]
 fn fluent_locale_catalogs_exist_for_all_app_languages() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
-    for locale in [
-        "en", "fr", "de", "it", "es", "pt", "tr", "ru", "ja", "ko", "zh-CN", "zh-HK",
-    ] {
+    for locale in LOCALES_UNDER_TEST {
         assert!(
             root.join(locale).join("app.ftl").exists(),
             "missing locale catalog {locale}"
         );
     }
+}
+
+#[test]
+fn english_catalog_loads_through_static_loader() {
+    assert_eq!(
+        LOCALES.lookup(&langid!("en"), "app-title"),
+        "STFC Crew Optimizer"
+    );
+    assert_eq!(LOCALES.lookup(&langid!("en"), "refresh"), "Refresh");
+}
+
+#[test]
+fn locale_catalogs_have_same_message_ids_as_english() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+    let english = message_ids(&root.join("en").join("app.ftl"));
+    for locale in LOCALES_UNDER_TEST
+        .iter()
+        .copied()
+        .filter(|locale| *locale != "en")
+    {
+        let ids = message_ids(&root.join(locale).join("app.ftl"));
+        assert_eq!(ids, english, "message id mismatch in {locale}");
+    }
+}
+
+fn message_ids(path: &Path) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(path).expect("read fluent catalog");
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(id, _)| id.trim())
+        .filter(|id| !id.is_empty() && !id.starts_with('#') && !id.starts_with('-'))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn dynamic_messages_accept_expected_arguments() {
+    let lang = langid!("en");
+    let count_one_args: HashMap<Cow<'static, str>, FluentValue<'static>> =
+        HashMap::from([(Cow::from("count"), 1.into())]);
+    assert_eq!(
+        LOCALES.lookup_with_args(&lang, "target-matches", &count_one_args),
+        "1 match"
+    );
+
+    let count_two_args: HashMap<Cow<'static, str>, FluentValue<'static>> =
+        HashMap::from([(Cow::from("count"), 2.into())]);
+    assert_eq!(
+        LOCALES.lookup_with_args(&lang, "target-matches", &count_two_args),
+        "2 matches"
+    );
+
+    assert_eq!(
+        LOCALES.lookup_with_args(&lang, "unresolved-sources", &count_one_args),
+        "1 unresolved source"
+    );
+    assert_eq!(
+        LOCALES.lookup_with_args(&lang, "unresolved-sources", &count_two_args),
+        "2 unresolved sources"
+    );
+
+    let level_args: HashMap<Cow<'static, str>, FluentValue<'static>> =
+        HashMap::from([(Cow::from("level"), 39.into())]);
+    assert_eq!(
+        LOCALES.lookup_with_args(&lang, "level-label", &level_args),
+        "Level 39"
+    );
+
+    let summary_single_args: HashMap<Cow<'static, str>, FluentValue<'static>> = HashMap::from([
+        (Cow::from("level"), 39.into()),
+        (Cow::from("descriptor"), "explorer".into()),
+    ]);
+    assert_eq!(
+        LOCALES.lookup_with_args(&lang, "level-summary-single", &summary_single_args),
+        "Level 39 explorer"
+    );
+
+    let summary_range_args: HashMap<Cow<'static, str>, FluentValue<'static>> = HashMap::from([
+        (Cow::from("first"), 26.into()),
+        (Cow::from("last"), 30.into()),
+        (Cow::from("descriptor"), "explorer".into()),
+    ]);
+    assert_eq!(
+        LOCALES.lookup_with_args(&lang, "level-summary-range", &summary_range_args),
+        "Levels 26-30 explorer"
+    );
 }
