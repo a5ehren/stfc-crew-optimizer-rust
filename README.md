@@ -75,6 +75,10 @@ fr-ships-4.87.1.json
 
 Use the cache-aware load path for startup flows so the app can reuse an existing localization cache instead of hitting the CDN every launch.
 
+App UI chrome is localized separately from STFC game data. UI strings live in embedded Fluent catalogs under `locales/<locale>/app.ftl`; game names still come from the STFC translation cache and join through catalog `loca_id` values.
+
+Codex generated the initial non-English UI catalogs by machine translation from `locales/en/app.ftl`. Preserve Fluent ids and variables exactly when editing translations.
+
 ## Attributions
 
 - LCARS Inspired Website Template by [www.TheLCARS.com](https://www.thelcars.com). The template attribution is retained in the app About screen.
