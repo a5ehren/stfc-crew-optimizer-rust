@@ -36,6 +36,18 @@ fn english_catalog_loads_through_static_loader() {
         "STFC Crew Optimizer"
     );
     assert_eq!(LOCALES.lookup(&langid!("en"), "refresh"), "Refresh");
+    assert_eq!(LOCALES.lookup(&langid!("fr"), "refresh"), "Actualiser");
+    assert_eq!(LOCALES.lookup(&langid!("de"), "language"), "Sprache");
+    assert_eq!(LOCALES.lookup(&langid!("es"), "dashboard"), "Panel");
+    assert_eq!(LOCALES.lookup(&langid!("ja"), "captain"), "艦長");
+    assert_eq!(
+        LOCALES.lookup(&langid!("zh-CN"), "copy-settings"),
+        "复制设置"
+    );
+    assert_eq!(
+        LOCALES.lookup(&langid!("zh-HK"), "copy-settings"),
+        "複製設定"
+    );
 }
 
 #[test]
@@ -113,4 +125,96 @@ fn dynamic_messages_accept_expected_arguments() {
         LOCALES.lookup_with_args(&lang, "level-summary-range", &summary_range_args),
         "Levels 26-30 explorer"
     );
+}
+
+#[test]
+fn dynamic_messages_render_arguments_for_all_app_languages() {
+    let count_one_args: HashMap<Cow<'static, str>, FluentValue<'static>> =
+        HashMap::from([(Cow::from("count"), 1.into())]);
+    let count_two_args: HashMap<Cow<'static, str>, FluentValue<'static>> =
+        HashMap::from([(Cow::from("count"), 2.into())]);
+    let level_args: HashMap<Cow<'static, str>, FluentValue<'static>> =
+        HashMap::from([(Cow::from("level"), 39.into())]);
+    let summary_single_args: HashMap<Cow<'static, str>, FluentValue<'static>> = HashMap::from([
+        (Cow::from("level"), 39.into()),
+        (Cow::from("descriptor"), "explorer".into()),
+    ]);
+    let summary_range_args: HashMap<Cow<'static, str>, FluentValue<'static>> = HashMap::from([
+        (Cow::from("first"), 26.into()),
+        (Cow::from("last"), 30.into()),
+        (Cow::from("descriptor"), "explorer".into()),
+    ]);
+
+    for locale in LOCALES_UNDER_TEST {
+        let lang = locale.parse().expect("valid locale under test");
+
+        assert_dynamic_message(
+            locale,
+            "target-matches",
+            LOCALES.lookup_with_args(&lang, "target-matches", &count_one_args),
+            &["1"],
+        );
+        assert_dynamic_message(
+            locale,
+            "target-matches",
+            LOCALES.lookup_with_args(&lang, "target-matches", &count_two_args),
+            &["2"],
+        );
+        assert_dynamic_message(
+            locale,
+            "unresolved-sources",
+            LOCALES.lookup_with_args(&lang, "unresolved-sources", &count_one_args),
+            &["1"],
+        );
+        assert_dynamic_message(
+            locale,
+            "unresolved-sources",
+            LOCALES.lookup_with_args(&lang, "unresolved-sources", &count_two_args),
+            &["2"],
+        );
+        assert_dynamic_message(
+            locale,
+            "level-label",
+            LOCALES.lookup_with_args(&lang, "level-label", &level_args),
+            &["39"],
+        );
+        assert_dynamic_message(
+            locale,
+            "level-summary-single",
+            LOCALES.lookup_with_args(&lang, "level-summary-single", &summary_single_args),
+            &["39", "explorer"],
+        );
+        assert_dynamic_message(
+            locale,
+            "level-summary-range",
+            LOCALES.lookup_with_args(&lang, "level-summary-range", &summary_range_args),
+            &["26", "30", "explorer"],
+        );
+    }
+
+    let ru = langid!("ru");
+    assert_eq!(
+        LOCALES.lookup_with_args(&ru, "target-matches", &count_two_args),
+        "2 совп."
+    );
+    assert_eq!(
+        LOCALES.lookup_with_args(&ru, "unresolved-sources", &count_two_args),
+        "2 неразр. источн."
+    );
+}
+
+fn assert_dynamic_message(locale: &str, id: &str, rendered: String, expected_parts: &[&str]) {
+    for expected in expected_parts {
+        assert!(
+            rendered.contains(expected),
+            "{locale}:{id} did not contain {expected:?}: {rendered:?}"
+        );
+    }
+
+    for raw_variable in ["$count", "$level", "$descriptor", "$first", "$last"] {
+        assert!(
+            !rendered.contains(raw_variable),
+            "{locale}:{id} rendered raw Fluent variable {raw_variable}: {rendered:?}"
+        );
+    }
 }
