@@ -1,7 +1,11 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+use fluent_syntax::ast::{
+    CallArguments, Entry, Expression, InlineExpression, Pattern, PatternElement,
+};
+use fluent_syntax::parser;
 use fluent_templates::fluent_bundle::FluentValue;
 use fluent_templates::{static_loader, Loader};
 use stfc_crew_optimizer_rust::i18n::Language;
@@ -57,24 +61,114 @@ fn english_catalog_loads_through_static_loader() {
 #[test]
 fn locale_catalogs_have_same_message_ids_as_english() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
-    let english = message_ids(&root.join("en").join("app.ftl"));
+    let english = message_variables(&root.join("en").join("app.ftl"));
+    let english_ids = english.keys().cloned().collect::<BTreeSet<_>>();
     for locale in locales_under_test()
         .into_iter()
         .filter(|locale| locale != "en")
     {
-        let ids = message_ids(&root.join(&locale).join("app.ftl"));
-        assert_eq!(ids, english, "message id mismatch in {locale}");
+        let variables = message_variables(&root.join(&locale).join("app.ftl"));
+        let ids = variables.keys().cloned().collect::<BTreeSet<_>>();
+        assert_eq!(ids, english_ids, "message id mismatch in {locale}");
     }
 }
 
-fn message_ids(path: &Path) -> BTreeSet<String> {
+#[test]
+fn locale_catalogs_use_same_variables_as_english() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+    let english = message_variables(&root.join("en").join("app.ftl"));
+    for locale in locales_under_test()
+        .into_iter()
+        .filter(|locale| locale != "en")
+    {
+        let variables = message_variables(&root.join(&locale).join("app.ftl"));
+        assert_eq!(variables, english, "message variable mismatch in {locale}");
+    }
+}
+
+fn message_variables(path: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let text = std::fs::read_to_string(path).expect("read fluent catalog");
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .map(|(id, _)| id.trim())
-        .filter(|id| !id.is_empty() && !id.starts_with('#') && !id.starts_with('-'))
-        .map(str::to_string)
-        .collect()
+    let resource = parser::parse(text.as_str()).unwrap_or_else(|(_, errors)| {
+        panic!("parse fluent catalog {}: {errors:?}", path.display())
+    });
+    let mut messages = BTreeMap::new();
+    for entry in resource.body {
+        match entry {
+            Entry::Message(message) => {
+                let mut variables = BTreeSet::new();
+                if let Some(value) = message.value.as_ref() {
+                    collect_pattern_variables(value, &mut variables);
+                }
+                for attribute in message.attributes.iter() {
+                    collect_pattern_variables(&attribute.value, &mut variables);
+                }
+                messages.insert(message.id.name.to_string(), variables);
+            }
+            Entry::Junk { content } => {
+                panic!("junk fluent entry in {}: {content:?}", path.display());
+            }
+            _ => {}
+        }
+    }
+    messages
+}
+
+fn collect_pattern_variables(pattern: &Pattern<&str>, variables: &mut BTreeSet<String>) {
+    for element in pattern.elements.iter() {
+        if let PatternElement::Placeable { expression } = element {
+            collect_expression_variables(expression, variables);
+        }
+    }
+}
+
+fn collect_expression_variables(expression: &Expression<&str>, variables: &mut BTreeSet<String>) {
+    match expression {
+        Expression::Inline(inline) => collect_inline_variables(inline, variables),
+        Expression::Select { selector, variants } => {
+            collect_inline_variables(selector, variables);
+            for variant in variants.iter() {
+                collect_pattern_variables(&variant.value, variables);
+            }
+        }
+    }
+}
+
+fn collect_inline_variables(inline: &InlineExpression<&str>, variables: &mut BTreeSet<String>) {
+    match inline {
+        InlineExpression::VariableReference { id } => {
+            variables.insert(id.name.to_string());
+        }
+        InlineExpression::FunctionReference { arguments, .. } => {
+            collect_call_argument_variables(arguments, variables);
+        }
+        InlineExpression::TermReference {
+            arguments: Some(arguments),
+            ..
+        } => {
+            collect_call_argument_variables(arguments, variables);
+        }
+        InlineExpression::Placeable { expression } => {
+            collect_expression_variables(expression, variables);
+        }
+        InlineExpression::StringLiteral { .. }
+        | InlineExpression::NumberLiteral { .. }
+        | InlineExpression::MessageReference { .. }
+        | InlineExpression::TermReference {
+            arguments: None, ..
+        } => {}
+    }
+}
+
+fn collect_call_argument_variables(
+    arguments: &CallArguments<&str>,
+    variables: &mut BTreeSet<String>,
+) {
+    for argument in arguments.positional.iter() {
+        collect_inline_variables(argument, variables);
+    }
+    for argument in arguments.named.iter() {
+        collect_inline_variables(&argument.value, variables);
+    }
 }
 
 #[test]

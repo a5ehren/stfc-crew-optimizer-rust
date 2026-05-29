@@ -4767,6 +4767,7 @@ dependencies = [
  "dioxus",
  "dioxus-icons",
  "dioxus-primitives",
+ "fluent-syntax",
  "fluent-templates",
  "getrandom 0.4.2",
  "reqwest",

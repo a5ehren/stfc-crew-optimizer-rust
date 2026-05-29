@@ -91,7 +91,7 @@ pub fn Dashboard() -> Element {
         .as_ref()
         .and_then(|result| result.as_ref().err())
         .cloned();
-    let language_code = translator.language().code();
+    let language_code = translator.language().app_locale().to_string();
     let app_title = translator.text(TextKey::AppTitle).to_string();
     let app_subtitle = translator.text(TextKey::AppSubtitle).to_string();
     let refresh_label = translator.text(TextKey::Refresh).to_string();
@@ -233,6 +233,8 @@ pub fn Dashboard() -> Element {
                                 "{suffix}"
                             } else {
                                 "{lcars_attribution}"
+                                " "
+                                a { href: "https://www.thelcars.com", "www.TheLCARS.com" }
                             }
                         }
                     }
