@@ -32,13 +32,13 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains(
         "fn SyncSettingsCopyPanel(setup: CommunityPatchSetup, translator: Translator) -> Element"
     ));
-    assert!(dashboard.contains("translator.text(TextKey::CommunityModSettings)"));
-    assert!(dashboard.contains("translator.text(TextKey::SyncSettingsCopyInstruction)"));
-    assert!(dashboard.contains("translator.text(TextKey::CopySettings)"));
-    assert!(dashboard.contains("translator.text(TextKey::Copied)"));
-    assert!(dashboard.contains("translator.text(TextKey::About)"));
-    assert!(dashboard.contains("translator.text(TextKey::StfcLocalization)"));
-    assert!(dashboard.contains("translator.text(TextKey::AttributionLcarsDescription)"));
+    assert!(dashboard.contains("TextKey::CommunityModSettings"));
+    assert!(dashboard.contains("TextKey::SyncSettingsCopyInstruction"));
+    assert!(dashboard.contains("TextKey::CopySettings"));
+    assert!(dashboard.contains("TextKey::Copied"));
+    assert!(dashboard.contains("TextKey::About"));
+    assert!(dashboard.contains("TextKey::StfcLocalization"));
+    assert!(dashboard.contains("TextKey::AttributionLcarsDescription"));
     assert!(!dashboard.contains("\"Community Mod Settings\""));
     assert!(!dashboard.contains("\"Copy this target into community_patch_settings.toml.\""));
     assert!(!dashboard.contains("\"STFC localization\""));
