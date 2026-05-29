@@ -98,7 +98,9 @@ pub fn Dashboard() -> Element {
     let last_error_label = translator.text(TextKey::LastError).to_string();
     let about_label = translator.text(TextKey::About).to_string();
     let stfc_localization_label = translator.text(TextKey::StfcLocalization).to_string();
-    let lcars_attribution = translator.text(TextKey::AttributionLcarsDescription).to_string();
+    let lcars_attribution = translator
+        .text(TextKey::AttributionLcarsDescription)
+        .to_string();
     let lcars_attribution_parts = lcars_attribution
         .split_once("www.TheLCARS.com")
         .map(|(prefix, suffix)| (prefix.to_string(), suffix.to_string()));
@@ -415,7 +417,9 @@ fn SyncSettingsCopyPanel(setup: CommunityPatchSetup, translator: Translator) -> 
     let copy_script = crate::clipboard_copy_script(&snippet);
     let mut copied = use_signal(|| false);
     let title = translator.text(TextKey::CommunityModSettings).to_string();
-    let instruction = translator.text(TextKey::SyncSettingsCopyInstruction).to_string();
+    let instruction = translator
+        .text(TextKey::SyncSettingsCopyInstruction)
+        .to_string();
     let copied_label = translator.text(TextKey::Copied).to_string();
     let copy_label = translator.text(TextKey::CopySettings).to_string();
 

@@ -11,12 +11,7 @@ fn about_screen_uses_translator_for_visible_chrome() {
     assert!(about.contains("translator.text(TextKey::Attributions)"));
     assert!(about.contains("translator.text(TextKey::AttributionLcarsDescription)"));
     assert!(about.contains("translator.text(TextKey::AttributionDioxusDescription)"));
-    assert!(
-        about
-            .matches("href: \"https://www.thelcars.com\"")
-            .count()
-            >= 2
-    );
+    assert!(about.matches("href: \"https://www.thelcars.com\"").count() >= 2);
     assert!(!about.contains("\"Attributions\""));
     assert!(!about.contains("\"Dashboard\""));
     assert!(!about.contains("\"UI Framework is Dioxus: https://dioxuslabs.com/\""));
