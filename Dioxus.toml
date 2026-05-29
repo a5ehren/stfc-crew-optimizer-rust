@@ -1,0 +1,21 @@
+[application]
+name = "STFC Crew Optimizer"
+out_dir = "dist"
+asset_dir = "assets"
+
+[web.app]
+title = "STFC Crew Optimizer"
+
+[web.watcher]
+index_on_404 = true
+watch_path = ["src", "assets"]
+
+[bundle]
+identifier = "com.ebendler.stfc-crew-optimizer"
+publisher = "Ehren Bendler"
+icon = ["assets/app-icon.png", "assets/favicon.ico"]
+category = "Utility"
+short_description = "A local Star Trek Fleet Command crew optimizer."
+long_description = """
+A local Star Trek Fleet Command crew optimizer.
+"""

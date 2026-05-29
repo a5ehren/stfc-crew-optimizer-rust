@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use crate::components::button::{Button, ButtonSize, ButtonVariant};
-use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
+use dioxus::desktop::{icon_from_memory, tao::window::Icon, Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
 use stfc_crew_optimizer_rust::core::receiver::{spawn_receiver, SyncToken};
@@ -28,6 +28,7 @@ pub(crate) struct LocalizationCacheDir(pub PathBuf);
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const DX_COMPONENTS_THEME: Asset = asset!("/assets/dx-components-theme.css");
 const MAIN_CSS: Asset = asset!("/assets/styling/main.css");
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon.png");
 const MIN_WINDOW_WIDTH: f64 = 1100.0;
 const MIN_WINDOW_HEIGHT: f64 = 680.0;
 const DEFAULT_WINDOW_WIDTH: f64 = 1180.0;
@@ -74,8 +75,16 @@ fn main() {
 
 fn launch_desktop_app() {
     LaunchBuilder::desktop()
-        .with_cfg(Config::new().with_window(desktop_window_builder()))
+        .with_cfg(
+            Config::new()
+                .with_window(desktop_window_builder())
+                .with_icon(app_window_icon()),
+        )
         .launch(App);
+}
+
+fn app_window_icon() -> Icon {
+    icon_from_memory(APP_ICON_PNG).expect("load application window icon")
 }
 
 fn desktop_window_builder() -> WindowBuilder {
