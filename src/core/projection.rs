@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::combat_model::{
-    apply_shield_allocation, combat_triangle_mitigation, weapon_expected_raw_damage,
+    apply_shield_allocation, combat_triangle_mitigation, weapon_expected_raw_damage_from_stats,
 };
 use crate::core::combat_modifiers::ModifierTotals;
 use crate::core::combat_static_catalog::HullType;
@@ -45,6 +45,13 @@ pub struct ProjectionRequest {
     pub max_rounds: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PreparedWeapon<'a> {
+    weapon: &'a CombatStaticWeapon,
+    raw_damage: i64,
+    mitigated_damage: i64,
+}
+
 pub fn project_single_target(
     request: ProjectionRequest,
 ) -> Result<ProjectionReport, ProjectionError> {
@@ -58,38 +65,39 @@ pub fn project_single_target(
         apply_attacker_modifiers(request.attacker.base, request.attacker_modifiers);
     let defender_stats =
         apply_defender_modifiers(request.defender.base, request.defender_modifiers);
+    let mitigation = combat_triangle_mitigation(
+        defender_stats.armor_plating,
+        defender_stats.shield_absorption,
+        defender_stats.dodge,
+        attacker_stats.armor_piercing,
+        attacker_stats.shield_piercing,
+        attacker_stats.accuracy,
+        request.defender.hull.hull_type,
+    );
+    let shield_mitigation = (request.defender.base.shield_mitigation
+        + request.defender_modifiers.shield_mitigation)
+        .clamp(0.0, 1.0);
+    let prepared_weapons = prepare_weapons(
+        &request.attacker.weapons,
+        request.attacker_modifiers,
+        mitigation,
+    );
     let mut defender_state = combat_state(request.defender.base, request.defender_modifiers);
     let initial = defender_state;
     let mut rounds = Vec::new();
 
     for round in 1..=request.max_rounds {
-        for weapon in &request.attacker.weapons {
-            if !weapon_fires_on_round(weapon, round) {
+        for prepared in &prepared_weapons {
+            if !weapon_fires_on_round(prepared.weapon, round) {
                 continue;
             }
 
             let before = defender_state;
-            let effective_weapon = apply_weapon_modifiers(weapon, request.attacker_modifiers);
-            let raw_damage = weapon_expected_raw_damage(
-                &effective_weapon,
-                1.0 + request.attacker_modifiers.all_damage,
-                request.attacker_modifiers.shot_count,
+            let allocation = apply_shield_allocation(
+                prepared.mitigated_damage,
+                shield_mitigation,
+                defender_state.shield,
             );
-            let mitigation = combat_triangle_mitigation(
-                defender_stats.armor_plating,
-                defender_stats.shield_absorption,
-                defender_stats.dodge,
-                attacker_stats.armor_piercing,
-                attacker_stats.shield_piercing,
-                attacker_stats.accuracy,
-                request.defender.hull.hull_type,
-            );
-            let mitigated_damage = ((raw_damage as f64) * (1.0 - mitigation)).round() as i64;
-            let shield_mitigation = (request.defender.base.shield_mitigation
-                + request.defender_modifiers.shield_mitigation)
-                .clamp(0.0, 1.0);
-            let allocation =
-                apply_shield_allocation(mitigated_damage, shield_mitigation, defender_state.shield);
 
             defender_state = CombatState {
                 shield: allocation.remaining_shield,
@@ -97,10 +105,10 @@ pub fn project_single_target(
             };
             rounds.push(ProjectionRound {
                 round,
-                weapon_id: weapon.id.clone(),
-                raw_damage,
+                weapon_id: prepared.weapon.id.clone(),
+                raw_damage: prepared.raw_damage,
                 mitigation,
-                mitigated_damage,
+                mitigated_damage: prepared.mitigated_damage,
                 shield_damage: allocation.shield,
                 hull_damage: allocation.hull,
                 defender_before: before,
@@ -175,6 +183,32 @@ fn combat_state(stats: CombatBaseStats, modifiers: ModifierTotals) -> CombatStat
     }
 }
 
+fn prepare_weapons(
+    weapons: &[CombatStaticWeapon],
+    modifiers: ModifierTotals,
+    mitigation: f64,
+) -> Vec<PreparedWeapon<'_>> {
+    weapons
+        .iter()
+        .map(|weapon| {
+            let raw_damage = weapon_expected_raw_damage_from_stats(
+                weapon.minimum_damage,
+                weapon.maximum_damage,
+                weapon.shots,
+                scaled_stat(weapon.crit_chance, modifiers.crit_chance),
+                scaled_stat(weapon.crit_modifier, modifiers.crit_modifier),
+                1.0 + modifiers.all_damage,
+                modifiers.shot_count,
+            );
+            PreparedWeapon {
+                weapon,
+                raw_damage,
+                mitigated_damage: ((raw_damage as f64) * (1.0 - mitigation)).round() as i64,
+            }
+        })
+        .collect()
+}
+
 fn apply_attacker_modifiers(
     mut stats: CombatBaseStats,
     modifiers: ModifierTotals,
@@ -202,16 +236,6 @@ fn apply_defender_modifiers(
         modifiers.shield + modifiers.all_defense,
     );
     stats
-}
-
-fn apply_weapon_modifiers(
-    weapon: &CombatStaticWeapon,
-    modifiers: ModifierTotals,
-) -> CombatStaticWeapon {
-    let mut weapon = weapon.clone();
-    weapon.crit_chance = scaled_stat(weapon.crit_chance, modifiers.crit_chance);
-    weapon.crit_modifier = scaled_stat(weapon.crit_modifier, modifiers.crit_modifier);
-    weapon
 }
 
 fn scaled_stat(base: f64, modifier: f64) -> f64 {

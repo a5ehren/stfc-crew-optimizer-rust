@@ -80,15 +80,35 @@ pub fn weapon_expected_raw_damage(
     damage_multiplier: f64,
     shot_count_modifier: f64,
 ) -> i64 {
-    let shots = weapon.shots.round().max(0.0) as i64;
+    weapon_expected_raw_damage_from_stats(
+        weapon.minimum_damage,
+        weapon.maximum_damage,
+        weapon.shots,
+        weapon.crit_chance,
+        weapon.crit_modifier,
+        damage_multiplier,
+        shot_count_modifier,
+    )
+}
+
+pub fn weapon_expected_raw_damage_from_stats(
+    minimum_damage: f64,
+    maximum_damage: f64,
+    shots: f64,
+    crit_chance: f64,
+    crit_modifier: f64,
+    damage_multiplier: f64,
+    shot_count_modifier: f64,
+) -> i64 {
+    let shots = shots.round().max(0.0) as i64;
     if shots == 0 {
         return 0;
     }
 
     let effective_shots = (shots + shot_count_modifier.round() as i64).max(0);
-    let base_midpoint = (weapon.minimum_damage + weapon.maximum_damage) / 2.0;
+    let base_midpoint = (minimum_damage + maximum_damage) / 2.0;
     let damage_per_shot = base_midpoint / shots as f64;
-    let crit_multiplier = 1.0 + weapon.crit_chance.max(0.0) * (weapon.crit_modifier - 1.0).max(0.0);
+    let crit_multiplier = 1.0 + crit_chance.max(0.0) * (crit_modifier - 1.0).max(0.0);
 
     (damage_per_shot * effective_shots as f64 * crit_multiplier * damage_multiplier.max(0.0))
         .round() as i64

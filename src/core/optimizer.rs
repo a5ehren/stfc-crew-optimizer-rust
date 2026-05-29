@@ -1,4 +1,4 @@
-use std::thread;
+use std::{cmp::Ordering, thread};
 
 use serde::{Deserialize, Serialize};
 
@@ -58,7 +58,7 @@ pub struct CrewSet {
     pub officers: Vec<OwnedOfficer>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CombatProjection {
     pub offense: f64,
     pub defense: f64,
@@ -67,6 +67,22 @@ pub struct CombatProjection {
     pub kills_per_hull: f64,
     pub reward_per_kill: f64,
     pub survival_margin: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CandidateIndices {
+    ship_index: usize,
+    captain_index: usize,
+    first_officer_index: usize,
+    second_officer_index: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScoredCandidate {
+    indices: CandidateIndices,
+    score: f64,
+    projection: CombatProjection,
+    bonuses: CrewBonuses,
 }
 
 pub fn optimize(
@@ -198,26 +214,23 @@ fn score_candidates_parallel(
         .unwrap_or(1)
         .min(work_count);
 
+    if worker_count == 1 {
+        return score_candidate_worker(target, request, ships, officers, 0, 1, work_count);
+    }
+
     thread::scope(|scope| {
         let mut handles = Vec::with_capacity(worker_count);
         for worker_index in 0..worker_count {
             handles.push(scope.spawn(move || {
-                let mut local_results = Vec::new();
-                let mut work_index = worker_index;
-                while work_index < work_count {
-                    let ship_index = work_index / officers.len();
-                    let captain_index = work_index % officers.len();
-                    score_captain_crews(
-                        target,
-                        request,
-                        &ships[ship_index],
-                        officers,
-                        captain_index,
-                        &mut local_results,
-                    );
-                    work_index += worker_count;
-                }
-                local_results
+                score_candidate_worker(
+                    target,
+                    request,
+                    ships,
+                    officers,
+                    worker_index,
+                    worker_count,
+                    work_count,
+                )
             }));
         }
 
@@ -232,13 +245,46 @@ fn score_candidates_parallel(
     })
 }
 
+fn score_candidate_worker(
+    target: &TargetSpec,
+    request: &OptimizationRequest,
+    ships: &[OwnedShip],
+    officers: &[OwnedOfficer],
+    worker_index: usize,
+    worker_count: usize,
+    work_count: usize,
+) -> Vec<OptimizationResult> {
+    let mut local_candidates = Vec::new();
+    let mut work_index = worker_index;
+    while work_index < work_count {
+        let ship_index = work_index / officers.len();
+        let captain_index = work_index % officers.len();
+        score_captain_crews(
+            target,
+            request,
+            ships,
+            ship_index,
+            captain_index,
+            officers,
+            &mut local_candidates,
+        );
+        work_index += worker_count;
+    }
+
+    local_candidates
+        .into_iter()
+        .map(|candidate| materialize_result(candidate, ships, officers, request.objective))
+        .collect()
+}
+
 fn score_captain_crews(
     target: &TargetSpec,
     request: &OptimizationRequest,
-    ship: &OwnedShip,
-    officers: &[OwnedOfficer],
+    ships: &[OwnedShip],
+    ship_index: usize,
     captain_index: usize,
-    results: &mut Vec<OptimizationResult>,
+    officers: &[OwnedOfficer],
+    results: &mut Vec<ScoredCandidate>,
 ) {
     for first_index in 0..officers.len() {
         if first_index == captain_index {
@@ -248,16 +294,31 @@ fn score_captain_crews(
             if second_index == captain_index {
                 continue;
             }
-            let crew = CrewSet {
-                captain: officers[captain_index].clone(),
-                officers: vec![
-                    officers[first_index].clone(),
-                    officers[second_index].clone(),
-                ],
+            let indices = CandidateIndices {
+                ship_index,
+                captain_index,
+                first_officer_index: first_index,
+                second_officer_index: second_index,
             };
-            push_top_result(results, score_candidate(target, request, ship, crew));
+            push_top_candidate(
+                results,
+                score_candidate(target, request, &ships[ship_index], officers, indices),
+                ships,
+                officers,
+            );
         }
     }
+}
+
+fn push_top_candidate(
+    results: &mut Vec<ScoredCandidate>,
+    result: ScoredCandidate,
+    ships: &[OwnedShip],
+    officers: &[OwnedOfficer],
+) {
+    results.push(result);
+    results.sort_by(|a, b| candidate_order(a, b, ships, officers));
+    results.truncate(RESULT_LIMIT);
 }
 
 fn push_top_result(results: &mut Vec<OptimizationResult>, result: OptimizationResult) {
@@ -266,7 +327,7 @@ fn push_top_result(results: &mut Vec<OptimizationResult>, result: OptimizationRe
     results.truncate(RESULT_LIMIT);
 }
 
-fn result_order(a: &OptimizationResult, b: &OptimizationResult) -> std::cmp::Ordering {
+fn result_order(a: &OptimizationResult, b: &OptimizationResult) -> Ordering {
     b.score
         .total_cmp(&a.score)
         .then_with(|| a.ship.spec.display_name.cmp(&b.ship.spec.display_name))
@@ -277,16 +338,61 @@ fn result_order(a: &OptimizationResult, b: &OptimizationResult) -> std::cmp::Ord
                 .display_name
                 .cmp(&b.crew.captain.spec.display_name)
         })
-        .then_with(|| crew_side_key(&a.crew).cmp(&crew_side_key(&b.crew)))
+        .then_with(|| crew_side_order(&a.crew, &b.crew))
+}
+
+fn candidate_order(
+    a: &ScoredCandidate,
+    b: &ScoredCandidate,
+    ships: &[OwnedShip],
+    officers: &[OwnedOfficer],
+) -> Ordering {
+    b.score
+        .total_cmp(&a.score)
+        .then_with(|| {
+            ships[a.indices.ship_index]
+                .spec
+                .display_name
+                .cmp(&ships[b.indices.ship_index].spec.display_name)
+        })
+        .then_with(|| {
+            officers[a.indices.captain_index]
+                .spec
+                .display_name
+                .cmp(&officers[b.indices.captain_index].spec.display_name)
+        })
+        .then_with(|| candidate_side_order(a, b, officers))
+}
+
+fn candidate_side_order(
+    a: &ScoredCandidate,
+    b: &ScoredCandidate,
+    officers: &[OwnedOfficer],
+) -> Ordering {
+    officers[a.indices.first_officer_index]
+        .spec
+        .display_name
+        .cmp(&officers[b.indices.first_officer_index].spec.display_name)
+        .then_with(|| {
+            officers[a.indices.second_officer_index]
+                .spec
+                .display_name
+                .cmp(&officers[b.indices.second_officer_index].spec.display_name)
+        })
 }
 
 fn score_candidate(
     target: &TargetSpec,
     request: &OptimizationRequest,
     ship: &OwnedShip,
-    crew: CrewSet,
-) -> OptimizationResult {
-    let bonuses = crew_bonuses(&crew);
+    officers: &[OwnedOfficer],
+    indices: CandidateIndices,
+) -> ScoredCandidate {
+    let bonuses = crew_bonuses(
+        &officers[indices.captain_index],
+        &officers[indices.first_officer_index],
+        &officers[indices.second_officer_index],
+    );
     let level_scale = 1.0 + f64::from(ship.level) * 0.01 + f64::from(ship.tier) * 0.05;
     let offense = ship.spec.attack * level_scale * (1.0 + bonuses.attack);
     let defense = ship.spec.defense * level_scale * (1.0 + bonuses.defense);
@@ -304,11 +410,9 @@ fn score_candidate(
         _ => reward_per_kill / hull_spent_per_kill,
     };
 
-    OptimizationResult {
-        ship: ship.clone(),
-        crew,
+    ScoredCandidate {
+        indices,
         score,
-        score_label: score_label(request.objective).to_string(),
         projection: CombatProjection {
             offense,
             defense,
@@ -318,17 +422,11 @@ fn score_candidate(
             reward_per_kill,
             survival_margin,
         },
-        explanation: vec![
-            format!("offense multiplier +{:.0}%", bonuses.attack * 100.0),
-            format!("defense multiplier +{:.0}%", bonuses.defense * 100.0),
-            format!("projected hull spent per kill {:.0}", hull_spent_per_kill),
-        ],
-        confidence: "best effort: deterministic model placeholder pending fixture parity"
-            .to_string(),
+        bonuses,
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct CrewBonuses {
     attack: f64,
     defense: f64,
@@ -336,12 +434,15 @@ struct CrewBonuses {
     rep: f64,
 }
 
-fn crew_bonuses(crew: &CrewSet) -> CrewBonuses {
+fn crew_bonuses(
+    captain: &OwnedOfficer,
+    first_officer: &OwnedOfficer,
+    second_officer: &OwnedOfficer,
+) -> CrewBonuses {
     let mut bonuses = CrewBonuses::default();
-    add_officer_bonus(&mut bonuses, &crew.captain, 2.0);
-    for officer in &crew.officers {
-        add_officer_bonus(&mut bonuses, officer, 1.0);
-    }
+    add_officer_bonus(&mut bonuses, captain, 2.0);
+    add_officer_bonus(&mut bonuses, first_officer, 1.0);
+    add_officer_bonus(&mut bonuses, second_officer, 1.0);
     bonuses
 }
 
@@ -373,10 +474,51 @@ fn score_label(objective: Objective) -> &'static str {
     }
 }
 
-fn crew_side_key(crew: &CrewSet) -> String {
-    crew.officers
+fn materialize_result(
+    candidate: ScoredCandidate,
+    ships: &[OwnedShip],
+    officers: &[OwnedOfficer],
+    objective: Objective,
+) -> OptimizationResult {
+    let captain = officers[candidate.indices.captain_index].clone();
+    let first_officer = officers[candidate.indices.first_officer_index].clone();
+    let second_officer = officers[candidate.indices.second_officer_index].clone();
+
+    OptimizationResult {
+        ship: ships[candidate.indices.ship_index].clone(),
+        crew: CrewSet {
+            captain,
+            officers: vec![first_officer, second_officer],
+        },
+        score: candidate.score,
+        score_label: score_label(objective).to_string(),
+        projection: candidate.projection,
+        explanation: vec![
+            format!(
+                "offense multiplier +{:.0}%",
+                candidate.bonuses.attack * 100.0
+            ),
+            format!(
+                "defense multiplier +{:.0}%",
+                candidate.bonuses.defense * 100.0
+            ),
+            format!(
+                "projected hull spent per kill {:.0}",
+                candidate.projection.hull_spent_per_kill
+            ),
+        ],
+        confidence: "best effort: deterministic model placeholder pending fixture parity"
+            .to_string(),
+    }
+}
+
+fn crew_side_order(a: &CrewSet, b: &CrewSet) -> Ordering {
+    a.officers
         .iter()
         .map(|officer| officer.spec.display_name.as_str())
-        .collect::<Vec<_>>()
-        .join("|")
+        .cmp(
+            b.officers
+                .iter()
+                .map(|officer| officer.spec.display_name.as_str()),
+        )
 }

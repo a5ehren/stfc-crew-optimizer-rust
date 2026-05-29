@@ -38,7 +38,8 @@ struct AppStateInner {
 pub struct AppHandle {
     inner: Arc<RwLock<AppStateInner>>,
     snapshot_path: PathBuf,
-    catalog: StaticCatalog,
+    catalog: Arc<StaticCatalog>,
+    combat_catalog: Option<Arc<CombatStaticCatalog>>,
     receiver_url: String,
 }
 
@@ -55,7 +56,8 @@ impl AppHandle {
                 last_error,
             })),
             snapshot_path,
-            catalog,
+            catalog: Arc::new(catalog),
+            combat_catalog: CombatStaticCatalog::embedded().ok().map(Arc::new),
             receiver_url,
         }
     }
@@ -85,19 +87,22 @@ impl AppHandle {
     }
 
     pub fn dashboard(&self) -> DashboardModel {
-        let guard = self.inner.read().expect("app state lock poisoned");
-        let mut counts = guard
-            .snapshot
+        let (snapshot, last_error) = {
+            let guard = self.inner.read().expect("app state lock poisoned");
+            (guard.snapshot.clone(), guard.last_error.clone())
+        };
+        let mut counts = snapshot
             .by_type
             .iter()
             .map(|(row_type, rows)| (row_type.clone(), rows.len()))
             .collect::<Vec<_>>();
         counts.sort_by(|a, b| a.0.cmp(&b.0));
         let (combat_ready_ship_count, combat_gaps) = self
-            .combat_catalog()
+            .combat_catalog
+            .as_deref()
             .map(|catalog| {
-                let readiness = build_projection_sources(&guard.snapshot, &catalog);
-                let modifier_aggregation = aggregate_supported_modifiers(&guard.snapshot, &catalog);
+                let readiness = build_projection_sources(&snapshot, catalog);
+                let modifier_aggregation = aggregate_supported_modifiers(&snapshot, catalog);
                 let has_modifier_gaps = !modifier_aggregation.gaps.is_empty();
                 let ready_ship_count = if has_modifier_gaps {
                     0
@@ -116,12 +121,12 @@ impl AppHandle {
 
         DashboardModel {
             receiver_url: self.receiver_url.clone(),
-            last_sync_unix_ms: guard.snapshot.last_sync_unix_ms,
-            last_error: guard.last_error.clone(),
+            last_sync_unix_ms: snapshot.last_sync_unix_ms,
+            last_error,
             snapshot_path: self.snapshot_path.display().to_string(),
             catalog_label: catalog_label(&self.catalog),
             counts,
-            summary: build_buff_summary(&guard.snapshot, &self.catalog),
+            summary: build_buff_summary(&snapshot, &self.catalog),
             combat_ready_ship_count,
             combat_gap_count: combat_gaps.len(),
             combat_gaps,
@@ -137,13 +142,12 @@ impl AppHandle {
     }
 
     pub fn optimize_target(&self, request: OptimizationRequest) -> OptimizationReport {
-        let guard = self.inner.read().expect("app state lock poisoned");
-        let profile = PlayerProfile::from_snapshot(&guard.snapshot, &self.catalog);
+        let snapshot = {
+            let guard = self.inner.read().expect("app state lock poisoned");
+            guard.snapshot.clone()
+        };
+        let profile = PlayerProfile::from_snapshot(&snapshot, &self.catalog);
         optimize(&self.catalog, &profile, request)
-    }
-
-    fn combat_catalog(&self) -> Option<CombatStaticCatalog> {
-        CombatStaticCatalog::embedded().ok()
     }
 }
 

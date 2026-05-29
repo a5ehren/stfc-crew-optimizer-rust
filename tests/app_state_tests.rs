@@ -11,6 +11,14 @@ use stfc_crew_optimizer_rust::core::static_catalog::{StaticCatalog, TargetSpec};
 use stfc_crew_optimizer_rust::core::sync_payload::parse_sync_body;
 
 #[test]
+fn app_handle_is_send_sync_and_cheap_to_clone() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<AppHandle>();
+
+    assert!(std::mem::size_of::<AppHandle>() <= 128);
+}
+
+#[test]
 fn failed_save_does_not_update_in_memory_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("latest-sync-snapshot.json");
