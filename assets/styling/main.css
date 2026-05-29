@@ -40,3 +40,108 @@ body {
 #header {
     max-width: 1200px;
 }
+
+.startup-modal-backdrop {
+    align-items: center;
+    background: rgba(5, 7, 10, 0.72);
+    display: flex;
+    inset: 0;
+    justify-content: center;
+    padding: 24px;
+    position: fixed;
+    z-index: 1000;
+}
+
+.startup-modal {
+    background: #17110f;
+    border: 2px solid #f6b445;
+    border-radius: 8px;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+    color: #ffe7b8;
+    max-width: 720px;
+    padding: 22px;
+    width: min(720px, 100%);
+}
+
+.startup-modal-header {
+    align-items: flex-start;
+    display: flex;
+    gap: 16px;
+    justify-content: space-between;
+}
+
+.startup-modal-kicker {
+    color: #ff9f1c;
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+}
+
+.startup-modal h2 {
+    color: #ffe7b8;
+    font-size: 28px;
+    line-height: 1.15;
+    margin: 0 0 14px;
+    text-transform: uppercase;
+}
+
+.startup-modal p {
+    line-height: 1.45;
+    margin: 0 0 14px;
+}
+
+.startup-modal a {
+    color: #f6b445;
+}
+
+.startup-modal code {
+    background: #070809;
+    border-radius: 4px;
+    color: #fff2d2;
+    padding: 2px 5px;
+}
+
+.startup-modal pre {
+    background: #070809;
+    border: 1px solid #47200e;
+    border-radius: 8px;
+    margin: 0;
+    overflow: auto;
+    padding: 14px;
+}
+
+.startup-modal pre code {
+    background: transparent;
+    border-radius: 0;
+    display: block;
+    line-height: 1.45;
+    padding: 0;
+    white-space: pre;
+}
+
+.startup-modal-copy-row {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0 0 10px;
+}
+
+.startup-modal-copy {
+    background: #f6b445;
+    border-color: #f6b445;
+    color: #17110f;
+    font-weight: 700;
+    min-width: 118px;
+    text-transform: uppercase;
+}
+
+.startup-modal-copy:hover {
+    background: #ffe7b8;
+    border-color: #ffe7b8;
+}
+
+.startup-modal-close {
+    flex: 0 0 auto;
+}

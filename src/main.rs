@@ -1,26 +1,24 @@
 use std::sync::OnceLock;
 
+use crate::components::button::{Button, ButtonSize, ButtonVariant};
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
 use stfc_crew_optimizer_rust::core::receiver::{spawn_receiver, SyncToken};
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
-use stfc_crew_optimizer_rust::core::sync_config::load_sync_receiver_config;
+use stfc_crew_optimizer_rust::core::sync_config::{
+    load_or_create_sync_receiver_config, CommunityPatchSetup,
+};
 use stfc_crew_optimizer_rust::i18n::Language;
 
-use views::Dashboard;
+use views::Route;
 
 mod components;
 mod views;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
-
-#[derive(Debug, Clone, Routable, PartialEq)]
-#[rustfmt::skip]
-enum Route {
-    #[route("/")]
-    Dashboard {},
-}
+static SYNC_SETUP: OnceLock<CommunityPatchSetup> = OnceLock::new();
+static STARTUP_SYNC_SETUP: OnceLock<Option<CommunityPatchSetup>> = OnceLock::new();
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const DX_COMPONENTS_THEME: Asset = asset!("/assets/dx-components-theme.css");
@@ -38,9 +36,14 @@ fn main() {
         .join("data");
     let snapshot_path = data_dir.join("latest-sync-snapshot.json");
     let sync_config_path = data_dir.join("sync-receiver-config.json");
-    let sync_config =
-        load_sync_receiver_config(&sync_config_path).expect("load sync receiver config");
-    let sync_token = SyncToken::new(sync_config.sync_token).expect("validate sync token");
+    let sync_config = load_or_create_sync_receiver_config(&sync_config_path, &receiver_url)
+        .expect("load or create sync receiver config");
+    let community_patch_setup = sync_config.community_patch_setup.clone();
+    let sync_setup = CommunityPatchSetup {
+        token: sync_config.config.sync_token.clone(),
+        url: receiver_url.clone(),
+    };
+    let sync_token = SyncToken::new(sync_config.config.sync_token).expect("validate sync token");
     let catalog = StaticCatalog::embedded().expect("load embedded static catalog");
     let app_handle = AppHandle::load(snapshot_path, catalog, receiver_url);
     let _receiver = match spawn_receiver(app_handle.clone(), bind_addr.clone(), sync_token) {
@@ -53,6 +56,10 @@ fn main() {
     };
 
     APP_HANDLE.set(app_handle).expect("set app handle");
+    SYNC_SETUP.set(sync_setup).expect("set sync setup");
+    STARTUP_SYNC_SETUP
+        .set(community_patch_setup)
+        .expect("set startup sync setup notice");
     launch_desktop_app();
 }
 
@@ -75,8 +82,12 @@ fn desktop_window_builder() -> WindowBuilder {
 #[component]
 fn App() -> Element {
     let app_handle = APP_HANDLE.get().expect("app handle initialized").clone();
+    let sync_setup = SYNC_SETUP.get().expect("sync setup initialized").clone();
+    let startup_sync_setup = STARTUP_SYNC_SETUP.get().cloned().flatten();
+    let mut setup_notice = use_signal(move || startup_sync_setup.clone());
     let language = use_signal(|| Language::English);
     use_context_provider(move || app_handle.clone());
+    use_context_provider(move || sync_setup.clone());
     use_context_provider(move || language);
 
     rsx! {
@@ -84,5 +95,94 @@ fn App() -> Element {
         document::Link { rel: "stylesheet", href: DX_COMPONENTS_THEME }
         document::Link { rel: "stylesheet", href: MAIN_CSS }
         Router::<Route> {}
+        if let Some(setup) = setup_notice() {
+            StartupSyncSetupModal {
+                setup,
+                on_close: move |_| setup_notice.set(None),
+            }
+        }
     }
+}
+
+#[component]
+fn StartupSyncSetupModal(setup: CommunityPatchSetup, on_close: EventHandler<()>) -> Element {
+    let snippet = setup.snippet();
+    let copy_script = clipboard_copy_script(&snippet);
+    let mut copied = use_signal(|| false);
+
+    rsx! {
+        div { class: "startup-modal-backdrop",
+            section {
+                class: "startup-modal",
+                role: "dialog",
+                aria_modal: "true",
+                aria_labelledby: "startup-sync-title",
+                div { class: "startup-modal-header",
+                    div {
+                        span { class: "startup-modal-kicker", "Required prerequisite" }
+                        h2 { id: "startup-sync-title", "Configure STFC Mod Sync" }
+                    }
+                    Button {
+                        class: "startup-modal-close",
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Sm,
+                        onclick: move |_| on_close.call(()),
+                        "Dismiss"
+                    }
+                }
+                p {
+                    "Install or update the STFC community mod before syncing: "
+                    a { href: "https://github.com/netniV/stfc-mod/releases", "STFC mod releases" }
+                    "."
+                }
+                p {
+                    "No crew-optimizer sync token was configured. Add this target to "
+                    code { "community_patch_settings.toml" }
+                    ":"
+                }
+                div { class: "startup-modal-copy-row",
+                    Button {
+                        class: "startup-modal-copy",
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        onclick: move |_| {
+                            let script = copy_script.clone();
+                            copied.set(true);
+                            spawn(async move {
+                                let _ = document::eval(&script).await;
+                            });
+                        },
+                        if copied() {
+                            "Copied"
+                        } else {
+                            "Copy settings"
+                        }
+                    }
+                }
+                pre { code { "{snippet}" } }
+            }
+        }
+    }
+}
+
+fn clipboard_copy_script(text: &str) -> String {
+    let encoded = serde_json::to_string(text).expect("encode clipboard text for JavaScript");
+    format!(
+        r#"
+const text = {encoded};
+if (navigator.clipboard && navigator.clipboard.writeText) {{
+    await navigator.clipboard.writeText(text);
+}} else {{
+    const textArea = document.createElement("textarea");
+    textArea.value = text;
+    textArea.setAttribute("readonly", "");
+    textArea.style.position = "fixed";
+    textArea.style.opacity = "0";
+    document.body.appendChild(textArea);
+    textArea.select();
+    document.execCommand("copy");
+    textArea.remove();
+}}
+"#
+    )
 }

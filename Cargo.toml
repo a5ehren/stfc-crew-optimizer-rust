@@ -9,10 +9,16 @@ edition = "2021"
 [dependencies]
 axum = "0.8"
 bytes = "1"
-dioxus = { version = "0.7.9", default-features = false, features = ["desktop", "launch", "lib", "router"] }
+dioxus = { version = "0.7.9", default-features = false, features = [
+  "desktop",
+  "launch",
+  "lib",
+  "router",
+] }
 dioxus-icons = { version = "0.1.0", default-features = false }
 dioxus-primitives = { git = "https://github.com/DioxusLabs/components", version = "0.0.1", default-features = false }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+getrandom = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -20,19 +20,22 @@ http://127.0.0.1:38571/sync
 
 Point the `stfc-mod` sync target URL at that endpoint. The receiver accepts the existing `stfc-mod` JSON array payloads as-is, but each request must include the configured `stfc-sync-token`.
 
-Before starting the app, create a shared sync receiver config:
-
-```json
-{
-  "sync_token": "choose-a-long-shared-token"
-}
-```
-
-Save it at:
+On first launch, if no sync receiver config exists, the app generates a shared token, saves it in:
 
 ```text
 data/sync-receiver-config.json
 ```
+
+It also shows a startup message with the `community_patch_settings.toml` block to add to the STFC community mod:
+
+```toml
+[sync.targets.crewoptimizer]
+### Token for crew-optimizer endpoint. this must match the token in the crew-optimizer config
+token = '<generated token>'
+url = 'http://127.0.0.1:38571/sync'
+```
+
+Install or update the STFC community mod from <https://github.com/netniV/stfc-mod/releases> before syncing.
 
 Every `stfc-mod` session must send that same value in the `stfc-sync-token` header. The receiver does not mint or rotate per-session tokens; the first session is accepted exactly the same way as later sessions, using the token value you put in this config file.
 
@@ -69,3 +72,10 @@ fr-ships-4.87.1.json
 ```
 
 Use the cache-aware load path for startup flows so the app can reuse an existing localization cache instead of hitting the CDN every launch.
+
+## Attributions
+
+- LCARS Inspired Website Template by [www.TheLCARS.com](https://www.thelcars.com). The template attribution is retained in the app About screen.
+- Antonio font by Vernon Adams and the Antonio Project Authors, licensed under the SIL Open Font License 1.1.
+- UI Framework is Dioxus: https://dioxuslabs.com/
+- Star Trek, Star Trek Fleet Command, LCARS, and related names or assets are property of their respective owners. This project is unofficial and unaffiliated.

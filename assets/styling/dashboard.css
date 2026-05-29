@@ -200,6 +200,38 @@ body {
     margin-bottom: 16px;
 }
 
+.sync-settings-heading {
+    align-items: flex-start;
+}
+
+.sync-settings-heading .summary-note {
+    display: block;
+    margin-top: 4px;
+    white-space: normal;
+}
+
+.sync-settings-copy-button {
+    flex: 0 0 auto;
+    min-width: 118px;
+}
+
+.sync-settings-snippet {
+    background: #eef2f5;
+    border: 1px solid #d8dee6;
+    border-radius: 8px;
+    color: #223042;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.45;
+    margin: 0;
+    overflow: auto;
+    padding: 12px;
+}
+
+.sync-settings-snippet code {
+    white-space: pre;
+}
+
 .sync-dashboard-content > .panel:last-child {
     margin-bottom: 0;
 }

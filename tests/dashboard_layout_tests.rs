@@ -19,6 +19,19 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains("Collapsible { class: \"sync-dashboard-panel\""));
     assert!(dashboard.contains("CollapsibleTrigger { class: \"sync-dashboard-summary\""));
     assert!(dashboard.contains("CollapsibleContent { class: \"sync-dashboard-content\""));
+    assert!(
+        dashboard.contains("use stfc_crew_optimizer_rust::core::sync_config::CommunityPatchSetup;")
+    );
+    assert!(dashboard.contains("let sync_setup = use_context::<CommunityPatchSetup>();"));
+    assert!(
+        dashboard.contains("SyncDashboardPanel { model: current.clone(), translator, sync_setup }")
+    );
+    assert!(dashboard.contains("fn SyncDashboardPanel("));
+    assert!(dashboard.contains("sync_setup: CommunityPatchSetup"));
+    assert!(dashboard.contains("SyncSettingsCopyPanel { setup: sync_setup }"));
+    assert!(dashboard.contains("fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element"));
+    assert!(dashboard.contains("Copy settings"));
+    assert!(dashboard.contains("clipboard_copy_script"));
     assert!(dashboard.contains("Button {"));
     assert!(dashboard.contains("Input {"));
     assert!(
@@ -44,12 +57,23 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains("class: \"target-portrait\""));
     assert!(dashboard.contains("class: \"officer-portrait\""));
     assert!(dashboard.contains("src: \"{path}\""));
+    assert!(dashboard.contains("const LCARS_LOWER_DECKS_CSS: Asset"));
+    assert!(dashboard.contains("href: LCARS_LOWER_DECKS_CSS"));
+    assert!(dashboard.contains("class: \"dashboard-shell lcars-screen\""));
+    assert!(dashboard.contains("LcarsDataCascade {}"));
+    assert!(dashboard.contains("class: \"lcars-left-frame\""));
+    assert!(dashboard.contains("Link {"));
+    assert!(dashboard.contains("to: Route::About {}"));
+    assert!(dashboard.contains("LCARS Inspired Website Template by"));
     assert!(!dashboard.contains("code { \"{target.id}\" }"));
     assert!(!dashboard.contains("details { class: \"sync-dashboard-panel\""));
     assert!(!dashboard.contains("summary { class: \"sync-dashboard-summary\""));
     assert!(!dashboard.contains("input {\n                    class: \"target-search\""));
     assert!(!dashboard.contains("button {\n                    class: \"refresh-button\""));
     assert!(css.contains(".optimizer-layout"));
+    assert!(css.contains(".sync-settings-heading"));
+    assert!(css.contains(".sync-settings-copy-button"));
+    assert!(css.contains(".sync-settings-snippet"));
     assert!(css.contains("grid-template-columns: minmax(320px, 380px) minmax(640px, 1fr);"));
     assert!(css.contains(".header-actions"));
     assert!(css.contains(".language-control"));
@@ -76,14 +100,71 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
 }
 
 #[test]
+fn lower_decks_theme_assets_are_scoped_to_dashboard() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lcars_css =
+        std::fs::read_to_string(manifest_dir.join("assets/styling/lcars-lower-decks.css"))
+            .expect("read LCARS lower decks styles");
+
+    assert!(manifest_dir
+        .join("assets/fonts/Antonio-Regular.woff2")
+        .exists());
+    assert!(manifest_dir
+        .join("assets/fonts/Antonio-Bold.woff2")
+        .exists());
+    assert!(lcars_css.contains("@font-face"));
+    assert!(lcars_css.contains("../fonts/Antonio-Regular.woff2"));
+    assert!(lcars_css.contains("--lcars-october-sunset: #f40;"));
+    assert!(lcars_css.contains(".lcars-screen"));
+    assert!(lcars_css.contains(".lcars-left-frame"));
+    assert!(lcars_css.contains(".lcars-data-cascade"));
+    assert!(!lcars_css.contains("\nbody {"));
+    assert!(!lcars_css.contains("\nbutton {"));
+    assert!(!lcars_css.contains("\nnav {"));
+}
+
+#[test]
 fn app_imports_upstream_component_module_and_theme() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let main_rs = std::fs::read_to_string(manifest_dir.join("src/main.rs")).expect("read main");
+    let views_rs =
+        std::fs::read_to_string(manifest_dir.join("src/views/mod.rs")).expect("read views module");
+    let about_rs =
+        std::fs::read_to_string(manifest_dir.join("src/views/about.rs")).expect("read about view");
+    let readme = std::fs::read_to_string(manifest_dir.join("README.md")).expect("read README");
 
     assert!(main_rs.contains("mod components;"));
     assert!(main_rs.contains("use stfc_crew_optimizer_rust::i18n::Language;"));
     assert!(main_rs.contains("let language = use_signal(|| Language::English);"));
     assert!(main_rs.contains("use_context_provider(move || language);"));
+    assert!(main_rs.contains("static SYNC_SETUP: OnceLock<CommunityPatchSetup>"));
+    assert!(main_rs.contains("use_context_provider(move || sync_setup.clone());"));
+    assert!(main_rs.contains("StartupSyncSetupModal"));
+    assert!(main_rs.contains("Required prerequisite"));
+    assert!(main_rs.contains("https://github.com/netniV/stfc-mod/releases"));
+    assert!(main_rs.contains("community_patch_settings.toml"));
+    assert!(main_rs.contains("Copy settings"));
+    assert!(main_rs.contains("navigator.clipboard.writeText"));
+    assert!(main_rs.contains("setup_notice.set(None)"));
     assert!(main_rs.contains("const DX_COMPONENTS_THEME: Asset"));
     assert!(main_rs.contains("href: DX_COMPONENTS_THEME"));
+    assert!(main_rs.contains("use views::Route;"));
+    assert!(main_rs.contains("Router::<Route> {}"));
+    assert!(views_rs.contains("pub enum Route"));
+    assert!(views_rs.contains("#[route(\"/\")]"));
+    assert!(views_rs.contains("Dashboard {}"));
+    assert!(views_rs.contains("#[route(\"/about\")]"));
+    assert!(views_rs.contains("About {}"));
+    assert!(about_rs.contains("pub fn About() -> Element"));
+    assert!(about_rs.contains("LCARS Inspired Website Template by"));
+    assert!(about_rs.contains("Antonio"));
+    assert!(about_rs.contains("SIL Open Font License"));
+    assert!(about_rs.contains("UI Framework is Dioxus: https://dioxuslabs.com/"));
+    assert!(about_rs.contains("to: Route::Dashboard {}"));
+    assert!(readme.contains("## Attributions"));
+    assert!(readme.contains("LCARS Inspired Website Template by"));
+    assert!(readme.contains("www.TheLCARS.com"));
+    assert!(readme.contains("Antonio"));
+    assert!(readme.contains("SIL Open Font License"));
+    assert!(readme.contains("UI Framework is Dioxus: https://dioxuslabs.com/"));
 }

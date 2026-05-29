@@ -6,6 +6,7 @@ use crate::components::collapsible::{Collapsible, CollapsibleContent, Collapsibl
 use crate::components::input::Input;
 use crate::components::select::{Select, SelectGroup, SelectGroupLabel, SelectOption};
 use crate::components::toggle_group::{ToggleGroup, ToggleItem};
+use crate::views::Route;
 use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::{AppHandle, DashboardModel};
 use stfc_crew_optimizer_rust::core::buff_summary::{BuffSourceRow, BuffSummaryGroup};
@@ -14,12 +15,35 @@ use stfc_crew_optimizer_rust::core::optimizer::{
 };
 use stfc_crew_optimizer_rust::core::player_profile::OwnedOfficer;
 use stfc_crew_optimizer_rust::core::static_catalog::TargetFamily;
+use stfc_crew_optimizer_rust::core::sync_config::CommunityPatchSetup;
 use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};
 
 const DASHBOARD_CSS: Asset = asset!("/assets/styling/dashboard.css");
+const LCARS_LOWER_DECKS_CSS: Asset = asset!("/assets/styling/lcars-lower-decks.css");
 const CREW_ASSET_DIR: Asset = asset!("/assets/crew");
 const HOSTILE_ASSET_DIR: Asset = asset!("/assets/hostile");
 const SHIP_ASSET_DIR: Asset = asset!("/assets/ship");
+
+const LCARS_DATA_COLUMNS: [[&str; 4]; 16] = [
+    ["03", "69", "84", "54"],
+    ["416", "508", "752", "629"],
+    ["397", "513", "218", "403"],
+    ["56", "04", "40", "35"],
+    ["61", "68", "47", "29"],
+    ["00", "21", "79", "00"],
+    ["81", "07", "38", "62"],
+    ["416", "001", "888", "442"],
+    ["8622", "3104", "7488", "5404"],
+    ["10", "80", "31", "85"],
+    ["87", "71", "40", "26"],
+    ["00", "56", "28", "00"],
+    ["98", "63", "52", "71"],
+    ["118", "270", "395", "260"],
+    ["8675", "7952", "9282", "4981"],
+    ["38", "62", "97", "42"],
+];
+
+const LCARS_SIDE_PANELS: [&str; 5] = ["03-111968", "04-41969", "05-1701D", "06-081966", "07-31"];
 
 #[component]
 pub fn Dashboard() -> Element {
@@ -31,6 +55,7 @@ pub fn Dashboard() -> Element {
     let mut selected_target_id_signal = use_signal(|| None::<String>);
     let mut objective = use_signal(|| Objective::StandardLoot);
     let language = use_context::<Signal<Language>>();
+    let sync_setup = use_context::<CommunityPatchSetup>();
     let translator = Translator::new(language());
     let language_code = translator.language().code();
     let app_title = translator.text(TextKey::AppTitle).to_string();
@@ -67,54 +92,137 @@ pub fn Dashboard() -> Element {
 
     rsx! {
         document::Link { rel: "stylesheet", href: DASHBOARD_CSS }
+        document::Link { rel: "stylesheet", href: LCARS_LOWER_DECKS_CSS }
 
-        main { class: "dashboard-shell",
+        main { class: "dashboard-shell lcars-screen",
             lang: "{language_code}",
             "data-language": "{language_code}",
-            header { class: "dashboard-header",
-                div { class: "dashboard-title",
-                    h1 { "{app_title}" }
-                    p { "{app_subtitle}" }
+            div { class: "lcars-wrap lcars-top-wrap",
+                div { class: "lcars-left-frame-top",
+                    div { class: "lcars-panel-one", "STFC" }
+                    div { class: "lcars-panel-two", "02-38571" }
                 }
-                div { class: "header-actions",
-                    LanguageSelector { language }
-                    Button {
-                        class: "refresh-button",
-                        size: ButtonSize::Default,
-                        variant: ButtonVariant::Primary,
-                        onclick: move |_| model.set(app.dashboard()),
-                        "{refresh_label}"
+                div { class: "lcars-right-frame-top",
+                    div { class: "lcars-header-panel",
+                        header { class: "dashboard-header",
+                            div { class: "dashboard-title",
+                                h1 { "{app_title}" }
+                                p { "{app_subtitle}" }
+                            }
+                            div { class: "header-actions",
+                                Link {
+                                    class: "lcars-nav-button",
+                                    to: Route::About {},
+                                    "About"
+                                }
+                                LanguageSelector { language }
+                                Button {
+                                    class: "refresh-button",
+                                    size: ButtonSize::Default,
+                                    variant: ButtonVariant::Primary,
+                                    onclick: move |_| model.set(app.dashboard()),
+                                    "{refresh_label}"
+                                }
+                            }
+                        }
+                        LcarsDataCascade {}
+                    }
+                    LcarsBarPanel {}
+                }
+            }
+
+            div { class: "lcars-wrap lcars-body-wrap",
+                LcarsLeftFrame {}
+                div { class: "lcars-right-frame",
+                    LcarsBodyBarPanel {}
+                    div { class: "lcars-content-frame",
+                        if let Some(error) = current.last_error.as_ref() {
+                            div { class: "error-banner",
+                                strong { "{last_error_label}" }
+                                span { "{error}" }
+                            }
+                        }
+
+                        SyncDashboardPanel { model: current.clone(), translator, sync_setup }
+                        OptimizerPanel {
+                            translator,
+                            query,
+                            target_families,
+                            selected_family,
+                            selected_family_id,
+                            selected_target_id: selected_id,
+                            objective: objective(),
+                            report,
+                            on_query: move |value: String| target_query.set(value),
+                            on_select_family: move |family_id: String| {
+                                selected_family_id_signal.set(Some(family_id));
+                                selected_target_id_signal.set(None);
+                            },
+                            on_select_target: move |target_id: String| {
+                                selected_target_id_signal.set(Some(target_id));
+                            },
+                            on_objective: move |next: Objective| objective.set(next),
+                        }
+                        footer { class: "lcars-attribution",
+                            "LCARS Inspired Website Template by "
+                            a { href: "https://www.thelcars.com", "www.TheLCARS.com" }
+                        }
                     }
                 }
             }
+        }
+    }
+}
 
-            if let Some(error) = current.last_error.as_ref() {
-                div { class: "error-banner",
-                    strong { "{last_error_label}" }
-                    span { "{error}" }
+#[component]
+fn LcarsDataCascade() -> Element {
+    rsx! {
+        div { class: "lcars-data-cascade",
+            for column in LCARS_DATA_COLUMNS.iter() {
+                div { class: "lcars-data-column",
+                    for value in column.iter() {
+                        span { "{value}" }
+                    }
                 }
             }
+        }
+    }
+}
 
-            SyncDashboardPanel { model: current.clone(), translator }
-            OptimizerPanel {
-                translator,
-                query,
-                target_families,
-                selected_family,
-                selected_family_id,
-                selected_target_id: selected_id,
-                objective: objective(),
-                report,
-                on_query: move |value: String| target_query.set(value),
-                on_select_family: move |family_id: String| {
-                    selected_family_id_signal.set(Some(family_id));
-                    selected_target_id_signal.set(None);
-                },
-                on_select_target: move |target_id: String| {
-                    selected_target_id_signal.set(Some(target_id));
-                },
-                on_objective: move |next: Objective| objective.set(next),
+#[component]
+fn LcarsBarPanel() -> Element {
+    rsx! {
+        div { class: "lcars-bar-panel",
+            span {}
+            span {}
+            span {}
+            span {}
+        }
+    }
+}
+
+#[component]
+fn LcarsBodyBarPanel() -> Element {
+    rsx! {
+        div { class: "lcars-bar-panel lcars-body-bar",
+            span {}
+            span {}
+            span {}
+            span {}
+        }
+    }
+}
+
+#[component]
+fn LcarsLeftFrame() -> Element {
+    rsx! {
+        aside { class: "lcars-left-frame",
+            div { class: "lcars-side-panels",
+                for panel in LCARS_SIDE_PANELS.iter() {
+                    div { class: "lcars-side-panel", "{panel}" }
+                }
             }
+            div { class: "lcars-side-footer", "31-1701D" }
         }
     }
 }
@@ -200,7 +308,11 @@ fn StatTile(label: String, value: String) -> Element {
 }
 
 #[component]
-fn SyncDashboardPanel(model: DashboardModel, translator: Translator) -> Element {
+fn SyncDashboardPanel(
+    model: DashboardModel,
+    translator: Translator,
+    sync_setup: CommunityPatchSetup,
+) -> Element {
     let title = translator.text(TextKey::SyncDashboard).to_string();
     let subtitle = translator.text(TextKey::SyncDashboardSubtitle).to_string();
 
@@ -212,6 +324,7 @@ fn SyncDashboardPanel(model: DashboardModel, translator: Translator) -> Element 
             }
             CollapsibleContent { class: "sync-dashboard-content",
                 Overview { model: model.clone(), translator }
+                SyncSettingsCopyPanel { setup: sync_setup }
                 CombatProjectionPanel {
                     translator,
                     ready_ship_count: model.combat_ready_ship_count,
@@ -224,6 +337,44 @@ fn SyncDashboardPanel(model: DashboardModel, translator: Translator) -> Element 
                     unresolved_sources: model.summary.unresolved_sources,
                     translator,
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element {
+    let snippet = setup.snippet();
+    let copy_script = crate::clipboard_copy_script(&snippet);
+    let mut copied = use_signal(|| false);
+
+    rsx! {
+        section { class: "panel sync-settings-panel",
+            div { class: "panel-heading sync-settings-heading",
+                div {
+                    h2 { "Community Mod Settings" }
+                    span { class: "summary-note", "Copy this target into community_patch_settings.toml." }
+                }
+                Button {
+                    class: "sync-settings-copy-button",
+                    variant: ButtonVariant::Secondary,
+                    size: ButtonSize::Sm,
+                    onclick: move |_| {
+                        let script = copy_script.clone();
+                        copied.set(true);
+                        spawn(async move {
+                            let _ = document::eval(&script).await;
+                        });
+                    },
+                    if copied() {
+                        "Copied"
+                    } else {
+                        "Copy settings"
+                    }
+                }
+            }
+            pre { class: "sync-settings-snippet",
+                code { "{snippet}" }
             }
         }
     }
