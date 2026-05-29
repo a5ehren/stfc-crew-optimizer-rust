@@ -13,6 +13,22 @@ fn loads_embedded_catalog() {
     assert!(!catalog.targets.is_empty());
     assert!(!catalog.ships.is_empty());
     assert!(!catalog.officers.is_empty());
+    assert!(catalog
+        .targets
+        .iter()
+        .any(|target| target.loca_id.as_deref() == Some("823")));
+    assert!(catalog
+        .targets
+        .iter()
+        .any(|target| target.loca_id.as_deref() == Some("45031")));
+    assert!(catalog
+        .ships
+        .iter()
+        .any(|ship| ship.loca_id.as_deref() == Some("68")));
+    assert!(catalog
+        .officers
+        .iter()
+        .any(|officer| officer.loca_id.as_deref() == Some("54002")));
 
     let buff_id = catalog.buffs_by_id.keys().next().expect("buff IDs exist");
     assert!(!catalog.buff_effects(buff_id).is_empty());

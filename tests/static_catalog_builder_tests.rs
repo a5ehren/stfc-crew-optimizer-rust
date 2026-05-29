@@ -178,6 +178,7 @@ fn builder_generates_level_variants_from_hull_specs() {
     assert_eq!(catalog["targets"].as_array().expect("targets").len(), 2);
     assert_eq!(catalog["targets"][0]["family_name"], "Orion Trader");
     assert_eq!(catalog["targets"][0]["level"], 39);
+    assert_eq!(catalog["targets"][0]["loca_id"], "20");
     assert_eq!(catalog["targets"][0]["portrait_art_id"], "5035");
     assert_eq!(catalog["targets"][0]["hull_type"], "explorer");
     assert_eq!(catalog["targets"][0]["attack"], 240.0);
@@ -188,6 +189,7 @@ fn builder_generates_level_variants_from_hull_specs() {
     assert!(catalog["targets"][0]["defense"].as_f64().expect("defense") > 50.0);
     assert_eq!(catalog["ships"].as_array().expect("ships").len(), 1);
     assert_eq!(catalog["ships"][0]["display_name"], "Botany Bay");
+    assert_eq!(catalog["ships"][0]["loca_id"], "44");
     assert_eq!(catalog["ships"][0]["sync_hull_ids"][0], "999");
     assert_eq!(catalog["ships"][0]["portrait_art_id"], "7");
     assert_eq!(catalog["officers"].as_array().expect("officers").len(), 1);
@@ -195,6 +197,7 @@ fn builder_generates_level_variants_from_hull_specs() {
         .as_str()
         .expect("officer display name")
         .contains("Kirk"));
+    assert_eq!(catalog["officers"][0]["loca_id"], "137");
     assert_eq!(catalog["officers"][0]["portrait_art_id"], "150");
     assert_eq!(catalog["officers"][0]["attack_bonus"], 0.1);
     assert_eq!(catalog["officers"][0]["loot_bonus"], 0.5);
@@ -378,8 +381,11 @@ fn builder_uses_stfc_localization_cache_for_ships_and_officers() {
         catalog["targets"][0]["display_name"],
         "OISEAU-DE-PROIE ÉCLAIREUR 39"
     );
+    assert_eq!(catalog["targets"][0]["loca_id"], "823");
     assert_eq!(catalog["ships"][0]["display_name"], "Chrysalide actienne");
+    assert_eq!(catalog["ships"][0]["loca_id"], "45031");
     assert_eq!(catalog["officers"][0]["display_name"], "Capitaine test");
+    assert_eq!(catalog["officers"][0]["loca_id"], "54002");
 }
 
 #[test]

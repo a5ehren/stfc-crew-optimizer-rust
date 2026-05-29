@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::components::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::card::Card;
@@ -7,6 +7,7 @@ use crate::components::input::Input;
 use crate::components::select::{Select, SelectGroup, SelectGroupLabel, SelectOption};
 use crate::components::toggle_group::{ToggleGroup, ToggleItem};
 use crate::views::Route;
+use crate::LocalizationCacheDir;
 use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::{AppHandle, DashboardModel};
 use stfc_crew_optimizer_rust::core::buff_summary::{BuffSourceRow, BuffSummaryGroup};
@@ -15,8 +16,9 @@ use stfc_crew_optimizer_rust::core::optimizer::{
 };
 use stfc_crew_optimizer_rust::core::player_profile::OwnedOfficer;
 use stfc_crew_optimizer_rust::core::static_catalog::TargetFamily;
+use stfc_crew_optimizer_rust::core::stfc_localization::StfcLocalizationClient;
 use stfc_crew_optimizer_rust::core::sync_config::CommunityPatchSetup;
-use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};
+use stfc_crew_optimizer_rust::i18n::{GameText, Language, TextKey, Translator};
 
 const DASHBOARD_CSS: Asset = asset!("/assets/styling/dashboard.css");
 const LCARS_LOWER_DECKS_CSS: Asset = asset!("/assets/styling/lcars-lower-decks.css");
@@ -55,16 +57,70 @@ pub fn Dashboard() -> Element {
     let mut selected_target_id_signal = use_signal(|| None::<String>);
     let mut objective = use_signal(|| Objective::StandardLoot);
     let language = use_context::<Signal<Language>>();
+    let localization_cache_dir = use_context::<LocalizationCacheDir>();
     let sync_setup = use_context::<CommunityPatchSetup>();
+    let localization_resource = use_resource(move || {
+        let cache_dir = localization_cache_dir.0.clone();
+        let selected_language = language();
+        async move {
+            let Some(stfc_language) = selected_language.stfc_language() else {
+                return Ok(None);
+            };
+            if selected_language == Language::English {
+                return Ok(None);
+            }
+            StfcLocalizationClient::new(cache_dir)
+                .load_or_fetch_language(stfc_language)
+                .await
+                .map(Some)
+                .map_err(|error| error.to_string())
+        }
+    });
     let translator = Translator::new(language());
-    let language_code = translator.language().code();
+    let localization_state = localization_resource.read();
+    let game_text = GameText::new(
+        language(),
+        localization_state
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .and_then(|localization| localization.as_ref())
+            .cloned()
+            .map(Arc::new),
+    );
+    let localization_error = localization_state
+        .as_ref()
+        .and_then(|result| result.as_ref().err())
+        .cloned();
+    let language_code = translator.language().app_locale().to_string();
     let app_title = translator.text(TextKey::AppTitle).to_string();
     let app_subtitle = translator.text(TextKey::AppSubtitle).to_string();
     let refresh_label = translator.text(TextKey::Refresh).to_string();
     let last_error_label = translator.text(TextKey::LastError).to_string();
+    let about_label = translator.text(TextKey::About).to_string();
+    let stfc_localization_label = translator.text(TextKey::StfcLocalization).to_string();
+    let lcars_attribution = translator
+        .text(TextKey::AttributionLcarsDescription)
+        .to_string();
+    let lcars_attribution_parts = lcars_attribution
+        .split_once("www.TheLCARS.com")
+        .map(|(prefix, suffix)| (prefix.to_string(), suffix.to_string()));
     let current = model();
     let query = target_query();
-    let target_families = app.search_target_families(&query);
+    let query_filter = query.trim().to_lowercase();
+    let mut target_families = app.search_target_families("");
+    target_families.retain(|family| {
+        query_filter.is_empty()
+            || game_text
+                .target_family_name(family)
+                .to_lowercase()
+                .contains(&query_filter)
+    });
+    target_families.sort_by(|a, b| {
+        game_text
+            .target_family_name(a)
+            .cmp(&game_text.target_family_name(b))
+            .then_with(|| a.id.cmp(&b.id))
+    });
     let selected_family_id = selected_family_id_signal()
         .filter(|family_id| target_families.iter().any(|family| family.id == *family_id))
         .or_else(|| target_families.first().map(|family| family.id.clone()));
@@ -113,7 +169,7 @@ pub fn Dashboard() -> Element {
                                 Link {
                                     class: "lcars-nav-button",
                                     to: Route::About {},
-                                    "About"
+                                    "{about_label}"
                                 }
                                 LanguageSelector { language }
                                 Button {
@@ -142,10 +198,17 @@ pub fn Dashboard() -> Element {
                                 span { "{error}" }
                             }
                         }
+                        if let Some(error) = localization_error.as_ref() {
+                            div { class: "error-banner",
+                                strong { "{stfc_localization_label}" }
+                                span { "{error}" }
+                            }
+                        }
 
                         SyncDashboardPanel { model: current.clone(), translator, sync_setup }
                         OptimizerPanel {
                             translator,
+                            game_text,
                             query,
                             target_families,
                             selected_family,
@@ -164,8 +227,15 @@ pub fn Dashboard() -> Element {
                             on_objective: move |next: Objective| objective.set(next),
                         }
                         footer { class: "lcars-attribution",
-                            "LCARS Inspired Website Template by "
-                            a { href: "https://www.thelcars.com", "www.TheLCARS.com" }
+                            if let Some((prefix, suffix)) = lcars_attribution_parts.as_ref() {
+                                "{prefix}"
+                                a { href: "https://www.thelcars.com", "www.TheLCARS.com" }
+                                "{suffix}"
+                            } else {
+                                "{lcars_attribution}"
+                                " "
+                                a { href: "https://www.thelcars.com", "www.TheLCARS.com" }
+                            }
                         }
                     }
                 }
@@ -230,6 +300,7 @@ fn LcarsLeftFrame() -> Element {
 #[component]
 fn LanguageSelector(mut language: Signal<Language>) -> Element {
     let selected = language();
+    let selected_value = use_memo(move || Some(language()));
     let translator = Translator::new(selected);
     let label = translator.text(TextKey::Language).to_string();
     let options = Language::all()
@@ -244,7 +315,7 @@ fn LanguageSelector(mut language: Signal<Language>) -> Element {
             span { class: "tile-label", "{label}" }
             Select::<Language> {
                 class: "language-select",
-                default_value: Some(selected),
+                value: Some(selected_value.into()),
                 on_value_change: move |next: Option<Language>| {
                     if let Some(next) = next {
                         language.set(next);
@@ -324,7 +395,7 @@ fn SyncDashboardPanel(
             }
             CollapsibleContent { class: "sync-dashboard-content",
                 Overview { model: model.clone(), translator }
-                SyncSettingsCopyPanel { setup: sync_setup }
+                SyncSettingsCopyPanel { setup: sync_setup, translator }
                 CombatProjectionPanel {
                     translator,
                     ready_ship_count: model.combat_ready_ship_count,
@@ -343,17 +414,23 @@ fn SyncDashboardPanel(
 }
 
 #[component]
-fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element {
+fn SyncSettingsCopyPanel(setup: CommunityPatchSetup, translator: Translator) -> Element {
     let snippet = setup.snippet();
     let copy_script = crate::clipboard_copy_script(&snippet);
     let mut copied = use_signal(|| false);
+    let title = translator.text(TextKey::CommunityModSettings).to_string();
+    let instruction = translator
+        .text(TextKey::SyncSettingsCopyInstruction)
+        .to_string();
+    let copied_label = translator.text(TextKey::Copied).to_string();
+    let copy_label = translator.text(TextKey::CopySettings).to_string();
 
     rsx! {
         section { class: "panel sync-settings-panel",
             div { class: "panel-heading sync-settings-heading",
                 div {
-                    h2 { "Community Mod Settings" }
-                    span { class: "summary-note", "Copy this target into community_patch_settings.toml." }
+                    h2 { "{title}" }
+                    span { class: "summary-note", "{instruction}" }
                 }
                 Button {
                     class: "sync-settings-copy-button",
@@ -367,9 +444,9 @@ fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element {
                         });
                     },
                     if copied() {
-                        "Copied"
+                        "{copied_label}"
                     } else {
-                        "Copy settings"
+                        "{copy_label}"
                     }
                 }
             }
@@ -419,6 +496,7 @@ fn CombatProjectionPanel(
 #[component]
 fn OptimizerPanel(
     translator: Translator,
+    game_text: GameText,
     query: String,
     target_families: Vec<TargetFamily>,
     selected_family: Option<TargetFamily>,
@@ -461,6 +539,7 @@ fn OptimizerPanel(
                         for family in target_families.iter() {
                             TargetFamilyRow {
                                 translator,
+                                game_text: game_text.clone(),
                                 family: family.clone(),
                                 selected: selected_family_id.as_deref() == Some(family.id.as_str()),
                                 on_select: on_select_family,
@@ -472,6 +551,7 @@ fn OptimizerPanel(
                 if let Some(family) = selected_family {
                     TargetLevelSelector {
                         translator,
+                        game_text: game_text.clone(),
                         family,
                         selected_target_id,
                         on_select_target,
@@ -487,7 +567,7 @@ fn OptimizerPanel(
                 ObjectiveSelector { translator, objective, on_objective }
 
                 match report {
-                    Some(report) => rsx! { OptimizerResults { report, translator } },
+                    Some(report) => rsx! { OptimizerResults { report, translator, game_text } },
                     None => rsx! { p { class: "empty-state", "{select_target}" } },
                 }
             }
@@ -498,6 +578,7 @@ fn OptimizerPanel(
 #[component]
 fn TargetFamilyRow(
     translator: Translator,
+    game_text: GameText,
     family: TargetFamily,
     selected: bool,
     on_select: EventHandler<String>,
@@ -508,6 +589,7 @@ fn TargetFamilyRow(
         "target-row"
     };
     let family_id = family.id.clone();
+    let family_name = game_text.target_family_name(&family);
     let portrait_path = family.portrait_path.as_deref().map(portrait_src);
     let level_summary = level_summary(&family, translator);
 
@@ -520,13 +602,13 @@ fn TargetFamilyRow(
                 img {
                     class: "target-portrait",
                     src: "{path}",
-                    alt: "{family.display_name}",
+                    alt: "{family_name}",
                 }
             } else {
                 div { class: "target-portrait target-portrait-placeholder" }
             }
             div {
-                strong { "{family.display_name}" }
+                strong { "{family_name}" }
                 span { "{level_summary}" }
             }
         }
@@ -536,6 +618,7 @@ fn TargetFamilyRow(
 #[component]
 fn TargetLevelSelector(
     translator: Translator,
+    game_text: GameText,
     family: TargetFamily,
     selected_target_id: Option<String>,
     on_select_target: EventHandler<String>,
@@ -543,6 +626,7 @@ fn TargetLevelSelector(
     let selected =
         selected_target_id.or_else(|| family.levels.first().map(|level| level.target_id.clone()));
     let label = translator.text(TextKey::HostileLevel).to_string();
+    let family_name = game_text.target_family_name(&family);
     let level_options = family
         .levels
         .iter()
@@ -569,7 +653,7 @@ fn TargetLevelSelector(
                     }
                 },
                 SelectGroup {
-                    SelectGroupLabel { "{family.display_name}" }
+                    SelectGroupLabel { "{family_name}" }
                     for (index, target_id, level_label) in level_options {
                         SelectOption::<String> {
                             index,
@@ -630,11 +714,15 @@ fn ObjectiveSelector(
 }
 
 #[component]
-fn OptimizerResults(report: OptimizationReport, translator: Translator) -> Element {
+fn OptimizerResults(
+    report: OptimizationReport,
+    translator: Translator,
+    game_text: GameText,
+) -> Element {
     let target_name = report
         .target
         .as_ref()
-        .map(|target| target.display_name.clone())
+        .map(|target| game_text.target_name(target))
         .unwrap_or_else(|| translator.text(TextKey::UnknownTarget).to_string());
     let target_portrait_path = report
         .target
@@ -688,7 +776,7 @@ fn OptimizerResults(report: OptimizationReport, translator: Translator) -> Eleme
             } else {
                 div { class: "result-list",
                     for (index, result) in report.results.iter().enumerate() {
-                        ResultCard { rank: index + 1, result: result.clone(), objective: report.request.objective, translator }
+                        ResultCard { rank: index + 1, result: result.clone(), objective: report.request.objective, translator, game_text: game_text.clone() }
                     }
                 }
             }
@@ -702,7 +790,10 @@ fn ResultCard(
     result: OptimizationResult,
     objective: Objective,
     translator: Translator,
+    game_text: GameText,
 ) -> Element {
+    let ship_name = game_text.ship_name(&result.ship.spec);
+    let captain_name = game_text.officer_name(&result.crew.captain.spec);
     let score = format_number(result.score);
     let hull_spent = format_number(result.projection.hull_spent_per_kill);
     let kills = format_number(result.projection.kills_per_hull);
@@ -713,7 +804,7 @@ fn ResultCard(
         .crew
         .officers
         .iter()
-        .map(|officer| officer.display_name.as_str())
+        .map(|officer| game_text.officer_name(&officer.spec))
         .collect::<Vec<_>>()
         .join(" / ");
     let crew_line = translator.crew_with(&side_officers);
@@ -728,10 +819,10 @@ fn ResultCard(
         Card { class: "result-card",
             div { class: "result-rank", "#{rank}" }
             div { class: "result-main",
-                h3 { "{result.ship.spec.display_name}" }
-                CrewPortraitRow { crew: result.crew.clone(), translator }
+                h3 { "{ship_name}" }
+                CrewPortraitRow { crew: result.crew.clone(), translator, game_text: game_text.clone() }
                 p { class: "crew-line",
-                    strong { "{result.crew.captain.display_name}" }
+                    strong { "{captain_name}" }
                     span { " {crew_line}" }
                 }
                 dl { class: "result-metrics",
@@ -760,24 +851,25 @@ fn ResultCard(
 }
 
 #[component]
-fn CrewPortraitRow(crew: CrewSet, translator: Translator) -> Element {
+fn CrewPortraitRow(crew: CrewSet, translator: Translator, game_text: GameText) -> Element {
     let captain_label = translator.text(TextKey::Captain).to_string();
     let officer_label = translator.text(TextKey::Officer).to_string();
 
     rsx! {
         div { class: "crew-portrait-row",
-            OfficerPortrait { officer: crew.captain.clone(), role: captain_label }
+            OfficerPortrait { officer: crew.captain.clone(), role: captain_label, game_text: game_text.clone() }
             for officer in crew.officers.iter() {
-                OfficerPortrait { officer: officer.clone(), role: officer_label.clone() }
+                OfficerPortrait { officer: officer.clone(), role: officer_label.clone(), game_text: game_text.clone() }
             }
         }
     }
 }
 
 #[component]
-fn OfficerPortrait(officer: OwnedOfficer, role: String) -> Element {
+fn OfficerPortrait(officer: OwnedOfficer, role: String, game_text: GameText) -> Element {
+    let officer_name = game_text.officer_name(&officer.spec);
     let portrait_path = officer.spec.portrait_path.as_deref().map(portrait_src);
-    let initials = initials(&officer.display_name);
+    let initials = initials(&officer_name);
 
     rsx! {
         div { class: "officer-chip",
@@ -785,7 +877,7 @@ fn OfficerPortrait(officer: OwnedOfficer, role: String) -> Element {
                 img {
                     class: "officer-portrait",
                     src: "{path}",
-                    alt: "{officer.display_name}",
+                    alt: "{officer_name}",
                 }
             } else {
                 div { class: "officer-portrait officer-portrait-placeholder",
@@ -793,7 +885,7 @@ fn OfficerPortrait(officer: OwnedOfficer, role: String) -> Element {
                 }
             }
             div { class: "officer-copy",
-                span { class: "officer-name", "{officer.display_name}" }
+                span { class: "officer-name", "{officer_name}" }
                 span { class: "officer-role", "{role}" }
             }
         }

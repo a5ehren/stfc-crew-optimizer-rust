@@ -192,6 +192,7 @@ fn optimizer_catalog() -> StaticCatalog {
     catalog.targets = vec![TargetSpec {
         id: "hostile-trader-39".to_string(),
         display_name: "Orion Trader 39".to_string(),
+        loca_id: None,
         family_id: "orion-trader".to_string(),
         family_name: "Orion Trader".to_string(),
         target_class: "hostile".to_string(),

@@ -28,18 +28,39 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     );
     assert!(dashboard.contains("fn SyncDashboardPanel("));
     assert!(dashboard.contains("sync_setup: CommunityPatchSetup"));
-    assert!(dashboard.contains("SyncSettingsCopyPanel { setup: sync_setup }"));
-    assert!(dashboard.contains("fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element"));
-    assert!(dashboard.contains("Copy settings"));
+    assert!(dashboard.contains("SyncSettingsCopyPanel { setup: sync_setup, translator }"));
+    assert!(dashboard.contains(
+        "fn SyncSettingsCopyPanel(setup: CommunityPatchSetup, translator: Translator) -> Element"
+    ));
+    assert!(dashboard.contains("TextKey::CommunityModSettings"));
+    assert!(dashboard.contains("TextKey::SyncSettingsCopyInstruction"));
+    assert!(dashboard.contains("TextKey::CopySettings"));
+    assert!(dashboard.contains("TextKey::Copied"));
+    assert!(dashboard.contains("TextKey::About"));
+    assert!(dashboard.contains("TextKey::StfcLocalization"));
+    assert!(dashboard.contains("TextKey::AttributionLcarsDescription"));
+    assert!(!dashboard.contains("\"Community Mod Settings\""));
+    assert!(!dashboard.contains("\"Copy this target into community_patch_settings.toml.\""));
+    assert!(!dashboard.contains("\"STFC localization\""));
+    assert!(!dashboard.contains("\"LCARS Inspired Website Template by \""));
     assert!(dashboard.contains("clipboard_copy_script"));
     assert!(dashboard.contains("Button {"));
     assert!(dashboard.contains("Input {"));
-    assert!(
-        dashboard.contains("use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};")
-    );
+    assert!(dashboard.contains(
+        "use stfc_crew_optimizer_rust::i18n::{GameText, Language, TextKey, Translator};"
+    ));
     assert!(dashboard.contains("let translator = Translator::new(language());"));
+    assert!(dashboard.contains("let localization_resource = use_resource"));
+    assert!(dashboard.contains("StfcLocalizationClient::new"));
+    assert!(dashboard.contains("GameText::new"));
     assert!(dashboard.contains("LanguageSelector { language }"));
+    assert!(dashboard.contains("game_text.target_family_name"));
+    assert!(dashboard.contains("game_text.target_name"));
+    assert!(dashboard.contains("game_text.ship_name"));
+    assert!(dashboard.contains("game_text.officer_name"));
     assert!(dashboard.contains("class: \"language-select\""));
+    assert!(dashboard.contains("value: Some(selected_value.into())"));
+    assert!(!dashboard.contains("default_value: Some(selected)"));
     assert!(dashboard.contains(
         "use crate::components::select::{Select, SelectGroup, SelectGroupLabel, SelectOption};"
     ));
@@ -64,7 +85,7 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains("class: \"lcars-left-frame\""));
     assert!(dashboard.contains("Link {"));
     assert!(dashboard.contains("to: Route::About {}"));
-    assert!(dashboard.contains("LCARS Inspired Website Template by"));
+    assert!(dashboard.contains("href: \"https://www.thelcars.com\""));
     assert!(!dashboard.contains("code { \"{target.id}\" }"));
     assert!(!dashboard.contains("details { class: \"sync-dashboard-panel\""));
     assert!(!dashboard.contains("summary { class: \"sync-dashboard-summary\""));
@@ -77,10 +98,12 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(css.contains("grid-template-columns: minmax(320px, 380px) minmax(640px, 1fr);"));
     assert!(css.contains(".header-actions"));
     assert!(css.contains(".language-control"));
+    assert!(css.contains("min-width: 184px;"));
     assert!(css.contains(".dashboard-shell .language-select"));
     assert!(css.contains(".dashboard-shell .target-search"));
     assert!(css.contains(".target-level-control"));
     assert!(css.contains(".dashboard-shell .target-level-select"));
+    assert!(css.contains("min-width: max-content;"));
     assert!(css.contains("caret-color: #18202a;"));
     assert!(css.contains(".dashboard-shell .target-row[data-size=\"default\"]"));
     assert!(css.contains("height: auto;"));
@@ -134,16 +157,23 @@ fn app_imports_upstream_component_module_and_theme() {
     let readme = std::fs::read_to_string(manifest_dir.join("README.md")).expect("read README");
 
     assert!(main_rs.contains("mod components;"));
-    assert!(main_rs.contains("use stfc_crew_optimizer_rust::i18n::Language;"));
+    assert!(
+        main_rs.contains("use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};")
+    );
     assert!(main_rs.contains("let language = use_signal(|| Language::English);"));
+    assert!(main_rs.contains("let translator = Translator::new(language());"));
     assert!(main_rs.contains("use_context_provider(move || language);"));
     assert!(main_rs.contains("static SYNC_SETUP: OnceLock<CommunityPatchSetup>"));
     assert!(main_rs.contains("use_context_provider(move || sync_setup.clone());"));
     assert!(main_rs.contains("StartupSyncSetupModal"));
-    assert!(main_rs.contains("Required prerequisite"));
+    assert!(main_rs.contains("translator: Translator"));
+    assert!(main_rs.contains("translator.text(TextKey::StartupRequiredPrerequisite)"));
+    assert!(main_rs.contains("translator.text(TextKey::StartupConfigureTitle)"));
+    assert!(main_rs.contains("translator.text(TextKey::Dismiss)"));
     assert!(main_rs.contains("https://github.com/netniV/stfc-mod/releases"));
     assert!(main_rs.contains("community_patch_settings.toml"));
-    assert!(main_rs.contains("Copy settings"));
+    assert!(main_rs.contains("translator.text(TextKey::CopySettings)"));
+    assert!(main_rs.contains("translator.text(TextKey::Copied)"));
     assert!(main_rs.contains("navigator.clipboard.writeText"));
     assert!(main_rs.contains("setup_notice.set(None)"));
     assert!(main_rs.contains("const DX_COMPONENTS_THEME: Asset"));
@@ -156,10 +186,15 @@ fn app_imports_upstream_component_module_and_theme() {
     assert!(views_rs.contains("#[route(\"/about\")]"));
     assert!(views_rs.contains("About {}"));
     assert!(about_rs.contains("pub fn About() -> Element"));
-    assert!(about_rs.contains("LCARS Inspired Website Template by"));
-    assert!(about_rs.contains("Antonio"));
-    assert!(about_rs.contains("SIL Open Font License"));
-    assert!(about_rs.contains("UI Framework is Dioxus: https://dioxuslabs.com/"));
+    assert!(about_rs.contains("Translator::new(language())"));
+    assert!(about_rs.contains("TextKey::AttributionLcarsTerm"));
+    assert!(about_rs.contains("TextKey::AttributionLcarsDescription"));
+    assert!(about_rs.contains("TextKey::AttributionAntonioTerm"));
+    assert!(about_rs.contains("TextKey::AttributionAntonioDescription"));
+    assert!(about_rs.contains("TextKey::AttributionDioxusTerm"));
+    assert!(about_rs.contains("TextKey::AttributionDioxusDescription"));
+    assert!(about_rs.contains("TextKey::AttributionStarTrekTerm"));
+    assert!(about_rs.contains("TextKey::AttributionStarTrekDescription"));
     assert!(about_rs.contains("to: Route::Dashboard {}"));
     assert!(readme.contains("## Attributions"));
     assert!(readme.contains("LCARS Inspired Website Template by"));

@@ -63,6 +63,8 @@ cargo run --bin build_static_catalog -- \
 
 The cache-aware path uses the STFC ship and officer lookup rules for `idRefs.locaId`, including ship fallback keys such as `marauder_name_only_{locaId}` and officer keys such as `officer_name_{locaId}`.
 
+Generated target, ship, and officer catalog entries retain the source `idRefs.locaId` as `loca_id` so runtime language changes can localize display names against the STFC translation cache.
+
 ## STFC Localization
 
 The core localization client fetches STFC CDN translation categories individually for `ships`, `officer_names`, and `officer_short_names`. It writes cache files by language, category, and response version, for example:
@@ -72,6 +74,10 @@ fr-ships-4.87.1.json
 ```
 
 Use the cache-aware load path for startup flows so the app can reuse an existing localization cache instead of hitting the CDN every launch.
+
+App UI chrome is localized separately from STFC game data. UI strings live in embedded Fluent catalogs under `locales/<locale>/app.ftl`; game names still come from the STFC translation cache and join through catalog `loca_id` values.
+
+Codex generated the initial non-English UI catalogs by machine translation from `locales/en/app.ftl`. Preserve Fluent ids and variables exactly when editing translations.
 
 ## Attributions
 
