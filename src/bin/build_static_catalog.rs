@@ -433,7 +433,10 @@ fn target_from_hull(
         .and_then(Value::as_str)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(id_str);
-    let family_name = localized_hull_name(hull, localization)
+    let loca_id = loca_id(hull);
+    let family_name = loca_id
+        .as_deref()
+        .and_then(|loca_id| localization.ship_name(loca_id))
         .unwrap_or_else(|| target_family_name(raw_name, id_str));
     let target_class = target_class(hull, id_str);
     let ship_slots = if target_class == "armada" { 3 } else { 1 };
@@ -455,6 +458,7 @@ fn target_from_hull(
     Some(TargetSpec {
         id: format!("target-hull-{id}"),
         display_name: format!("{family_name} {level}"),
+        loca_id,
         family_id: target_family_id(&family_name, &target_class, &faction, &hull_type),
         family_name,
         target_class,
@@ -497,6 +501,7 @@ fn ship_from_hull(
         .and_then(Value::as_str)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(id_str);
+    let loca_id = loca_id(hull);
     let hull_type = hull_type(hull, id_str);
     let component_stats = component_stats(hull, component_specs);
     let rating = hull
@@ -510,8 +515,11 @@ fn ship_from_hull(
 
     Some(ShipSpec {
         id: id.clone(),
-        display_name: localized_hull_name(hull, localization)
+        display_name: loca_id
+            .as_deref()
+            .and_then(|loca_id| localization.ship_name(loca_id))
             .unwrap_or_else(|| ship_display_name(raw_name, id_str)),
+        loca_id,
         sync_hull_ids: vec![id.clone(), id_str.to_string()],
         hull_type,
         attack: nonzero_or(component_stats.attack, rating * 0.08),
@@ -543,9 +551,7 @@ fn officer_from_spec(
         .pointer("/idRefs/artId")
         .and_then(|value| scalar_string(Some(value)))
         .filter(|art_id| art_id != "-1");
-    let loca_id = officer
-        .pointer("/idRefs/locaId")
-        .and_then(|value| scalar_string(Some(value)));
+    let loca_id = loca_id(officer);
     let display_name = loca_id
         .as_deref()
         .and_then(|loca_id| localization.officer_name(loca_id))
@@ -562,7 +568,11 @@ fn officer_from_spec(
                 .as_ref()
                 .and_then(|art_id| portrait_names.get(art_id).cloned())
         })
-        .or_else(|| loca_id.map(|loca_id| format!("Officer {loca_id}")))
+        .or_else(|| {
+            loca_id
+                .as_deref()
+                .map(|loca_id| format!("Officer {loca_id}"))
+        })
         .unwrap_or_else(|| format!("Officer {id}"));
     let attack = scalar_f64(officer.get("attack")).unwrap_or_default();
     let defense = scalar_f64(officer.get("defense")).unwrap_or_default();
@@ -572,6 +582,7 @@ fn officer_from_spec(
     Some(OfficerSpec {
         id: id.clone(),
         display_name,
+        loca_id,
         attack_bonus: attack / 100.0,
         defense_bonus: (defense + health) / 200.0,
         loot_bonus: ability_bonuses.loot,
@@ -741,11 +752,11 @@ fn faction_from_hull_name(id_str: &str) -> String {
     }
 }
 
-fn localized_hull_name(hull: &Value, localization: &CatalogLocalization) -> Option<String> {
-    let loca_id = hull
+fn loca_id(value: &Value) -> Option<String> {
+    value
         .pointer("/idRefs/locaId")
-        .and_then(|value| scalar_string(Some(value)))?;
-    localization.ship_name(&loca_id)
+        .and_then(|value| scalar_string(Some(value)))
+        .filter(|loca_id| !loca_id.trim().is_empty())
 }
 
 fn target_family_name(raw_name: &str, id_str: &str) -> String {

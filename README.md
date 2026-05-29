@@ -63,6 +63,8 @@ cargo run --bin build_static_catalog -- \
 
 The cache-aware path uses the STFC ship and officer lookup rules for `idRefs.locaId`, including ship fallback keys such as `marauder_name_only_{locaId}` and officer keys such as `officer_name_{locaId}`.
 
+Generated target, ship, and officer catalog entries retain the source `idRefs.locaId` as `loca_id` so runtime language changes can localize display names against the STFC translation cache.
+
 ## STFC Localization
 
 The core localization client fetches STFC CDN translation categories individually for `ships`, `officer_names`, and `officer_short_names`. It writes cache files by language, category, and response version, for example:

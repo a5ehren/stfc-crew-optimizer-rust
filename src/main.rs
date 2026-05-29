@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use crate::components::button::{Button, ButtonSize, ButtonVariant};
@@ -19,6 +20,10 @@ mod views;
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static SYNC_SETUP: OnceLock<CommunityPatchSetup> = OnceLock::new();
 static STARTUP_SYNC_SETUP: OnceLock<Option<CommunityPatchSetup>> = OnceLock::new();
+static LOCALIZATION_CACHE_DIR: OnceLock<LocalizationCacheDir> = OnceLock::new();
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LocalizationCacheDir(pub PathBuf);
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const DX_COMPONENTS_THEME: Asset = asset!("/assets/dx-components-theme.css");
@@ -36,6 +41,7 @@ fn main() {
         .join("data");
     let snapshot_path = data_dir.join("latest-sync-snapshot.json");
     let sync_config_path = data_dir.join("sync-receiver-config.json");
+    let localization_cache_dir = data_dir.join("stfc-localization-cache");
     let sync_config = load_or_create_sync_receiver_config(&sync_config_path, &receiver_url)
         .expect("load or create sync receiver config");
     let community_patch_setup = sync_config.community_patch_setup.clone();
@@ -60,6 +66,9 @@ fn main() {
     STARTUP_SYNC_SETUP
         .set(community_patch_setup)
         .expect("set startup sync setup notice");
+    LOCALIZATION_CACHE_DIR
+        .set(LocalizationCacheDir(localization_cache_dir))
+        .expect("set localization cache dir");
     launch_desktop_app();
 }
 
@@ -84,10 +93,15 @@ fn App() -> Element {
     let app_handle = APP_HANDLE.get().expect("app handle initialized").clone();
     let sync_setup = SYNC_SETUP.get().expect("sync setup initialized").clone();
     let startup_sync_setup = STARTUP_SYNC_SETUP.get().cloned().flatten();
+    let localization_cache_dir = LOCALIZATION_CACHE_DIR
+        .get()
+        .expect("localization cache dir initialized")
+        .clone();
     let mut setup_notice = use_signal(move || startup_sync_setup.clone());
     let language = use_signal(|| Language::English);
     use_context_provider(move || app_handle.clone());
     use_context_provider(move || sync_setup.clone());
+    use_context_provider(move || localization_cache_dir.clone());
     use_context_provider(move || language);
 
     rsx! {

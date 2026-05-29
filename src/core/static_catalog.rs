@@ -39,6 +39,8 @@ pub struct StaticCatalog {
 pub struct TargetSpec {
     pub id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loca_id: Option<String>,
     #[serde(default)]
     pub family_id: String,
     #[serde(default)]
@@ -83,6 +85,8 @@ pub struct TargetSpec {
 pub struct ShipSpec {
     pub id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loca_id: Option<String>,
     #[serde(default)]
     pub sync_hull_ids: Vec<String>,
     #[serde(default)]
@@ -111,6 +115,8 @@ pub struct ShipSpec {
 pub struct OfficerSpec {
     pub id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loca_id: Option<String>,
     #[serde(default)]
     pub attack_bonus: f64,
     #[serde(default)]
@@ -135,6 +141,7 @@ pub struct OfficerSpec {
 pub struct TargetFamily {
     pub id: String,
     pub display_name: String,
+    pub loca_id: Option<String>,
     pub target_class: String,
     pub faction: String,
     pub hull_type: String,
@@ -260,12 +267,16 @@ impl StaticCatalog {
                 .or_insert_with(|| TargetFamily {
                     id: family_id,
                     display_name: family_name,
+                    loca_id: target.loca_id.clone(),
                     target_class: target.target_class.clone(),
                     faction: target.faction.clone(),
                     hull_type: target.hull_type.clone(),
                     portrait_path: target.portrait_path.clone(),
                     levels: Vec::new(),
                 });
+            if family.loca_id.is_none() {
+                family.loca_id = target.loca_id.clone();
+            }
             if family.portrait_path.is_none() {
                 family.portrait_path = target.portrait_path.clone();
             }

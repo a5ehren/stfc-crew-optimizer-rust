@@ -44,7 +44,7 @@ body {
 .language-control {
     display: grid;
     gap: 6px;
-    min-width: 136px;
+    min-width: 184px;
 }
 
 .dashboard-shell .refresh-button {
@@ -397,6 +397,7 @@ body {
     box-shadow: 0 12px 32px rgb(24 32 42 / 16%);
     color: #18202a;
     max-height: 280px;
+    min-width: max-content;
     overflow-y: auto;
 }
 

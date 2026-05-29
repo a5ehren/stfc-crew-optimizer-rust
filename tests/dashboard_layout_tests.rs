@@ -34,12 +34,21 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains("clipboard_copy_script"));
     assert!(dashboard.contains("Button {"));
     assert!(dashboard.contains("Input {"));
-    assert!(
-        dashboard.contains("use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};")
-    );
+    assert!(dashboard.contains(
+        "use stfc_crew_optimizer_rust::i18n::{GameText, Language, TextKey, Translator};"
+    ));
     assert!(dashboard.contains("let translator = Translator::new(language());"));
+    assert!(dashboard.contains("let localization_resource = use_resource"));
+    assert!(dashboard.contains("StfcLocalizationClient::new"));
+    assert!(dashboard.contains("GameText::new"));
     assert!(dashboard.contains("LanguageSelector { language }"));
+    assert!(dashboard.contains("game_text.target_family_name"));
+    assert!(dashboard.contains("game_text.target_name"));
+    assert!(dashboard.contains("game_text.ship_name"));
+    assert!(dashboard.contains("game_text.officer_name"));
     assert!(dashboard.contains("class: \"language-select\""));
+    assert!(dashboard.contains("value: Some(selected_value.into())"));
+    assert!(!dashboard.contains("default_value: Some(selected)"));
     assert!(dashboard.contains(
         "use crate::components::select::{Select, SelectGroup, SelectGroupLabel, SelectOption};"
     ));
@@ -77,10 +86,12 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(css.contains("grid-template-columns: minmax(320px, 380px) minmax(640px, 1fr);"));
     assert!(css.contains(".header-actions"));
     assert!(css.contains(".language-control"));
+    assert!(css.contains("min-width: 184px;"));
     assert!(css.contains(".dashboard-shell .language-select"));
     assert!(css.contains(".dashboard-shell .target-search"));
     assert!(css.contains(".target-level-control"));
     assert!(css.contains(".dashboard-shell .target-level-select"));
+    assert!(css.contains("min-width: max-content;"));
     assert!(css.contains("caret-color: #18202a;"));
     assert!(css.contains(".dashboard-shell .target-row[data-size=\"default\"]"));
     assert!(css.contains("height: auto;"));
