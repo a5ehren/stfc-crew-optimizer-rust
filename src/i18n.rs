@@ -1,10 +1,24 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::core::buff_summary::SourceCategory;
 use crate::core::optimizer::Objective;
 use crate::core::static_catalog::{OfficerSpec, ShipSpec, TargetFamily, TargetSpec};
 use crate::core::stfc_localization::{StfcLanguage, StfcLocalization};
+use fluent_templates::fluent_bundle::FluentValue;
+use fluent_templates::{static_loader, Loader};
+use unic_langid::{langid, LanguageIdentifier};
+
+static_loader! {
+    static APP_LOCALES = {
+        locales: "./locales",
+        fallback_language: "en",
+        // UI chrome comparisons and Dioxus text nodes expect plain strings without
+        // Fluent's bidirectional isolation marks.
+        customise: |bundle| bundle.set_use_isolating(false),
+    };
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -59,6 +73,24 @@ impl Language {
             Language::ChineseSimplified => "cn",
             Language::ChineseTraditional => "hk",
             Language::Pseudo => "qps",
+        }
+    }
+
+    pub fn app_locale(self) -> LanguageIdentifier {
+        match self {
+            Language::English => langid!("en"),
+            Language::French => langid!("fr"),
+            Language::German => langid!("de"),
+            Language::Italian => langid!("it"),
+            Language::Spanish => langid!("es"),
+            Language::Portuguese => langid!("pt"),
+            Language::Turkish => langid!("tr"),
+            Language::Russian => langid!("ru"),
+            Language::Japanese => langid!("ja"),
+            Language::Korean => langid!("ko"),
+            Language::ChineseSimplified => langid!("zh-CN"),
+            Language::ChineseTraditional => langid!("zh-HK"),
+            Language::Pseudo => langid!("en"),
         }
     }
 
@@ -255,33 +287,51 @@ impl Translator {
     }
 
     pub fn target_matches(self, count: usize) -> String {
-        let unit = if count == 1 { "match" } else { "matches" };
-        dynamic_text(self.language, format!("{count} {unit}"))
+        self.fluent_with_args(
+            "target-matches",
+            HashMap::from([(Cow::from("count"), FluentValue::from(count as i64))]),
+        )
     }
 
     pub fn unresolved_sources(self, count: usize) -> String {
-        let unit = if count == 1 {
-            "unresolved source"
-        } else {
-            "unresolved sources"
-        };
-        dynamic_text(self.language, format!("{count} {unit}"))
+        self.fluent_with_args(
+            "unresolved-sources",
+            HashMap::from([(Cow::from("count"), FluentValue::from(count as i64))]),
+        )
     }
 
     pub fn level_label(self, level: u32) -> String {
-        dynamic_text(
-            self.language,
-            format!("{} {level}", english_text(TextKey::Level)),
+        self.fluent_with_args(
+            "level-label",
+            HashMap::from([(Cow::from("level"), FluentValue::from(level as i64))]),
         )
     }
 
     pub fn level_summary(self, first: u32, last: u32, descriptor: &str) -> String {
-        let label = if first == last {
-            format!("Level {first} {descriptor}")
+        if first == last {
+            self.fluent_with_args(
+                "level-summary-single",
+                HashMap::from([
+                    (Cow::from("level"), FluentValue::from(first as i64)),
+                    (
+                        Cow::from("descriptor"),
+                        FluentValue::from(descriptor.to_string()),
+                    ),
+                ]),
+            )
         } else {
-            format!("Levels {first}-{last} {descriptor}")
-        };
-        dynamic_text(self.language, label)
+            self.fluent_with_args(
+                "level-summary-range",
+                HashMap::from([
+                    (Cow::from("first"), FluentValue::from(first as i64)),
+                    (Cow::from("last"), FluentValue::from(last as i64)),
+                    (
+                        Cow::from("descriptor"),
+                        FluentValue::from(descriptor.to_string()),
+                    ),
+                ]),
+            )
+        }
     }
 
     pub fn crew_with(self, side_officers: &str) -> String {
@@ -302,6 +352,18 @@ impl Translator {
 
     pub fn objective_score_label(self, objective: Objective) -> Cow<'static, str> {
         objective_score_label(self.language, objective)
+    }
+
+    fn fluent_with_args(
+        self,
+        id: &'static str,
+        args: HashMap<Cow<'static, str>, FluentValue<'static>>,
+    ) -> String {
+        let english = || APP_LOCALES.lookup_with_args(&Language::English.app_locale(), id, &args);
+        match self.language {
+            Language::Pseudo => pseudo_text(&english()),
+            _ => APP_LOCALES.lookup_with_args(&self.language.app_locale(), id, &args),
+        }
     }
 }
 
@@ -366,10 +428,12 @@ impl GameText {
 }
 
 pub fn text(language: Language, key: TextKey) -> Cow<'static, str> {
+    let id = text_key_id(key);
     match language {
-        Language::French => Cow::Borrowed(french_text(key)),
-        Language::Pseudo => Cow::Owned(pseudo_text(english_text(key))),
-        _ => Cow::Borrowed(english_text(key)),
+        Language::Pseudo => Cow::Owned(pseudo_text(
+            &APP_LOCALES.lookup(&Language::English.app_locale(), id),
+        )),
+        _ => Cow::Owned(APP_LOCALES.lookup(&language.app_locale(), id)),
     }
 }
 
@@ -413,145 +477,70 @@ fn dynamic_text(language: Language, english: String) -> String {
     }
 }
 
-fn english_text(key: TextKey) -> &'static str {
+fn text_key_id(key: TextKey) -> &'static str {
     match key {
-        TextKey::AppTitle => "STFC Crew Optimizer",
-        TextKey::AppSubtitle => "PvE target search, crew scoring, and current sync state",
-        TextKey::Refresh => "Refresh",
-        TextKey::LastError => "Last error",
-        TextKey::Language => "Language",
-        TextKey::NoSyncCaptured => "No sync captured",
-        TextKey::ReceiverUrl => "Receiver URL",
-        TextKey::SnapshotPath => "Snapshot Path",
-        TextKey::StaticCatalog => "Static Catalog",
-        TextKey::LastSync => "Last Sync",
-        TextKey::CapturedRows => "Captured Rows",
-        TextKey::BuffModifiers => "Buff Modifiers",
-        TextKey::SyncDashboard => "Sync Dashboard",
-        TextKey::SyncDashboardSubtitle => "latest capture and buff state",
-        TextKey::CombatProjection => "Combat Projection",
-        TextKey::ReadyShips => "Ready Ships",
-        TextKey::ReadinessGaps => "Readiness Gaps",
-        TextKey::NoCombatGaps => "No combat projection gaps are available.",
-        TextKey::TargetSearch => "Target Search",
-        TextKey::SearchByInGameName => "Search by in-game name",
-        TextKey::NoMatchingTargets => "No matching targets in the compiled catalog.",
-        TextKey::HostileLevel => "Hostile level",
-        TextKey::CrewOptimizer => "Crew Optimizer",
-        TextKey::SelectTarget => "Select a target to run an optimization.",
-        TextKey::UnknownTarget => "Unknown target",
-        TextKey::SelectedTarget => "Selected target",
-        TextKey::NoViableCrewSets => {
-            "No viable crew sets yet. Sync ship and officer data to improve coverage."
-        }
-        TextKey::CrewWith => "with",
-        TextKey::HullSpent => "Hull spent",
-        TextKey::KillsPerHullMetric => "Kills/hull",
-        TextKey::Captain => "Captain",
-        TextKey::Officer => "Officer",
-        TextKey::CapturedSyncTypes => "Captured Sync Types",
-        TextKey::NoSyncRows => "No sync rows have been captured yet.",
-        TextKey::SyncType => "Sync type",
-        TextKey::Rows => "Rows",
-        TextKey::BuffSummary => "Buff Summary",
-        TextKey::NoBuffRows => {
-            "No building, research, global buff, or forbidden tech rows are available yet."
-        }
-        TextKey::KnownTotal => "Known total",
-        TextKey::Sources => "Sources",
-        TextKey::Unresolved => "Unresolved",
-        TextKey::Category => "Category",
-        TextKey::Source => "Source",
-        TextKey::Level => "Level",
-        TextKey::Value => "Value",
-        TextKey::Status => "Status",
+        TextKey::AppTitle => "app-title",
+        TextKey::AppSubtitle => "app-subtitle",
+        TextKey::Refresh => "refresh",
+        TextKey::LastError => "last-error",
+        TextKey::Language => "language",
+        TextKey::NoSyncCaptured => "no-sync-captured",
+        TextKey::ReceiverUrl => "receiver-url",
+        TextKey::SnapshotPath => "snapshot-path",
+        TextKey::StaticCatalog => "static-catalog",
+        TextKey::LastSync => "last-sync",
+        TextKey::CapturedRows => "captured-rows",
+        TextKey::BuffModifiers => "buff-modifiers",
+        TextKey::SyncDashboard => "sync-dashboard",
+        TextKey::SyncDashboardSubtitle => "sync-dashboard-subtitle",
+        TextKey::CombatProjection => "combat-projection",
+        TextKey::ReadyShips => "ready-ships",
+        TextKey::ReadinessGaps => "readiness-gaps",
+        TextKey::NoCombatGaps => "no-combat-gaps",
+        TextKey::TargetSearch => "target-search",
+        TextKey::SearchByInGameName => "search-by-in-game-name",
+        TextKey::NoMatchingTargets => "no-matching-targets",
+        TextKey::HostileLevel => "hostile-level",
+        TextKey::CrewOptimizer => "crew-optimizer",
+        TextKey::SelectTarget => "select-target",
+        TextKey::UnknownTarget => "unknown-target",
+        TextKey::SelectedTarget => "selected-target",
+        TextKey::NoViableCrewSets => "no-viable-crew-sets",
+        TextKey::CrewWith => "crew-with",
+        TextKey::HullSpent => "hull-spent",
+        TextKey::KillsPerHullMetric => "kills-per-hull-metric",
+        TextKey::Captain => "captain",
+        TextKey::Officer => "officer",
+        TextKey::CapturedSyncTypes => "captured-sync-types",
+        TextKey::NoSyncRows => "no-sync-rows",
+        TextKey::SyncType => "sync-type",
+        TextKey::Rows => "rows",
+        TextKey::BuffSummary => "buff-summary",
+        TextKey::NoBuffRows => "no-buff-rows",
+        TextKey::KnownTotal => "known-total",
+        TextKey::Sources => "sources",
+        TextKey::Unresolved => "unresolved",
+        TextKey::Category => "category",
+        TextKey::Source => "source",
+        TextKey::Level => "level",
+        TextKey::Value => "value",
+        TextKey::Status => "status",
         TextKey::Resolved => "resolved",
-        TextKey::CategoryBuilding => "Building",
-        TextKey::CategoryResearch => "Research",
-        TextKey::CategoryGlobalBuff => "Global buff",
-        TextKey::CategoryForbiddenTech => "Forbidden tech",
-        TextKey::CategoryUnknown => "Unknown",
-        TextKey::ObjectiveStandardLoot => "Standard loot / hull",
-        TextKey::ObjectiveStandardLootPerKill => "Standard loot / kill",
-        TextKey::ObjectiveChestLoot => "Chest loot",
-        TextKey::ObjectiveFactionReputation => "Faction reputation",
-        TextKey::ObjectiveKillsPerHull => "Kills per hull",
-        TextKey::ScoreStandardLootPerHull => "standard loot per hull",
-        TextKey::ScoreStandardLootPerKill => "standard loot per kill",
-        TextKey::ScoreChestLootPerHull => "chest loot per hull",
-        TextKey::ScoreFactionReputationPerHull => "faction reputation per hull",
-        TextKey::ScoreKillsPerHull => "kills per hull",
-    }
-}
-
-fn french_text(key: TextKey) -> &'static str {
-    match key {
-        TextKey::AppTitle => "Optimiseur d'equipage STFC",
-        TextKey::AppSubtitle => "Recherche de cibles PvE, score d'equipage et etat de synchronisation",
-        TextKey::Refresh => "Actualiser",
-        TextKey::LastError => "Derniere erreur",
-        TextKey::Language => "Langue",
-        TextKey::NoSyncCaptured => "Aucune synchronisation capturee",
-        TextKey::ReceiverUrl => "URL du recepteur",
-        TextKey::SnapshotPath => "Chemin de l'instantane",
-        TextKey::StaticCatalog => "Catalogue statique",
-        TextKey::LastSync => "Derniere synchro",
-        TextKey::CapturedRows => "Lignes capturees",
-        TextKey::BuffModifiers => "Modificateurs de bonus",
-        TextKey::SyncDashboard => "Tableau de synchronisation",
-        TextKey::SyncDashboardSubtitle => "derniere capture et etat des bonus",
-        TextKey::CombatProjection => "Projection de combat",
-        TextKey::ReadyShips => "Vaisseaux prets",
-        TextKey::ReadinessGaps => "Ecarts de preparation",
-        TextKey::NoCombatGaps => "Aucun ecart de projection de combat disponible.",
-        TextKey::TargetSearch => "Recherche de cible",
-        TextKey::SearchByInGameName => "Rechercher par nom en jeu",
-        TextKey::NoMatchingTargets => "Aucune cible correspondante dans le catalogue compile.",
-        TextKey::HostileLevel => "Niveau hostile",
-        TextKey::CrewOptimizer => "Optimiseur d'equipage",
-        TextKey::SelectTarget => "Selectionnez une cible pour lancer une optimisation.",
-        TextKey::UnknownTarget => "Cible inconnue",
-        TextKey::SelectedTarget => "Cible selectionnee",
-        TextKey::NoViableCrewSets => {
-            "Aucun equipage viable pour le moment. Synchronisez les vaisseaux et les officiers pour ameliorer la couverture."
-        }
-        TextKey::CrewWith => "avec",
-        TextKey::HullSpent => "Coque consommee",
-        TextKey::KillsPerHullMetric => "Eliminations/coque",
-        TextKey::Captain => "Capitaine",
-        TextKey::Officer => "Officier",
-        TextKey::CapturedSyncTypes => "Types de synchro captures",
-        TextKey::NoSyncRows => "Aucune ligne de synchronisation n'a encore ete capturee.",
-        TextKey::SyncType => "Type de synchro",
-        TextKey::Rows => "Lignes",
-        TextKey::BuffSummary => "Resume des bonus",
-        TextKey::NoBuffRows => {
-            "Aucune ligne de batiment, recherche, bonus global ou technologie interdite n'est encore disponible."
-        }
-        TextKey::KnownTotal => "Total connu",
-        TextKey::Sources => "Sources",
-        TextKey::Unresolved => "Non resolu",
-        TextKey::Category => "Categorie",
-        TextKey::Source => "Source",
-        TextKey::Level => "Niveau",
-        TextKey::Value => "Valeur",
-        TextKey::Status => "Statut",
-        TextKey::Resolved => "resolu",
-        TextKey::CategoryBuilding => "Batiment",
-        TextKey::CategoryResearch => "Recherche",
-        TextKey::CategoryGlobalBuff => "Bonus global",
-        TextKey::CategoryForbiddenTech => "Technologie interdite",
-        TextKey::CategoryUnknown => "Inconnu",
-        TextKey::ObjectiveStandardLoot => "Butin standard / coque",
-        TextKey::ObjectiveStandardLootPerKill => "Butin standard / elimination",
-        TextKey::ObjectiveChestLoot => "Butin de coffre",
-        TextKey::ObjectiveFactionReputation => "Reputation de faction",
-        TextKey::ObjectiveKillsPerHull => "Eliminations par coque",
-        TextKey::ScoreStandardLootPerHull => "butin standard par coque",
-        TextKey::ScoreStandardLootPerKill => "butin standard par elimination",
-        TextKey::ScoreChestLootPerHull => "butin de coffre par coque",
-        TextKey::ScoreFactionReputationPerHull => "reputation de faction par coque",
-        TextKey::ScoreKillsPerHull => "eliminations par coque",
+        TextKey::CategoryBuilding => "category-building",
+        TextKey::CategoryResearch => "category-research",
+        TextKey::CategoryGlobalBuff => "category-global-buff",
+        TextKey::CategoryForbiddenTech => "category-forbidden-tech",
+        TextKey::CategoryUnknown => "category-unknown",
+        TextKey::ObjectiveStandardLoot => "objective-standard-loot",
+        TextKey::ObjectiveStandardLootPerKill => "objective-standard-loot-per-kill",
+        TextKey::ObjectiveChestLoot => "objective-chest-loot",
+        TextKey::ObjectiveFactionReputation => "objective-faction-reputation",
+        TextKey::ObjectiveKillsPerHull => "objective-kills-per-hull",
+        TextKey::ScoreStandardLootPerHull => "score-standard-loot-per-hull",
+        TextKey::ScoreStandardLootPerKill => "score-standard-loot-per-kill",
+        TextKey::ScoreChestLootPerHull => "score-chest-loot-per-hull",
+        TextKey::ScoreFactionReputationPerHull => "score-faction-reputation-per-hull",
+        TextKey::ScoreKillsPerHull => "score-kills-per-hull",
     }
 }
 
@@ -580,17 +569,62 @@ mod tests {
     };
 
     #[test]
-    fn every_text_key_has_english_copy() {
+    fn every_text_key_has_a_fluent_message_id() {
         for key in TextKey::all() {
-            assert!(!english_text(*key).trim().is_empty(), "{key:?}");
+            assert!(!text_key_id(*key).trim().is_empty(), "{key:?}");
         }
     }
 
     #[test]
-    fn every_text_key_has_french_copy() {
-        for key in TextKey::all() {
-            assert!(!french_text(*key).trim().is_empty(), "{key:?}");
+    fn every_text_key_resolves_for_every_app_catalog() {
+        for language in Language::all()
+            .iter()
+            .copied()
+            .filter(|language| *language != Language::Pseudo)
+        {
+            let locale = language.app_locale();
+            for key in TextKey::all() {
+                let id = text_key_id(*key);
+                let rendered = APP_LOCALES.lookup(&locale, id);
+                assert!(
+                    !rendered.starts_with("Unknown localization key:"),
+                    "{language:?}:{locale}:{id} rendered {rendered:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn app_locale_mapping_uses_catalog_locale_names() {
+        let locales = Language::all()
+            .iter()
+            .map(|language| language.app_locale().to_string())
+            .collect::<Vec<_>>();
+
+        assert!(locales.contains(&"zh-CN".to_string()));
+        assert!(locales.contains(&"zh-HK".to_string()));
+
+        for language in Language::all() {
+            assert!(
+                !Translator::new(*language)
+                    .text(TextKey::Refresh)
+                    .trim()
+                    .is_empty(),
+                "{language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn chinese_app_locales_use_intended_catalogs_at_runtime() {
+        assert_eq!(
+            Translator::new(Language::ChineseSimplified).text(TextKey::Refresh),
+            "刷新"
+        );
+        assert_eq!(
+            Translator::new(Language::ChineseTraditional).text(TextKey::Refresh),
+            "重新整理"
+        );
     }
 
     #[test]
@@ -622,14 +656,31 @@ mod tests {
     }
 
     #[test]
-    fn french_static_copy_is_visible_in_the_ui() {
-        let translator = Translator::new(Language::French);
-
-        assert_eq!(translator.text(TextKey::Language), "Langue");
-        assert_eq!(translator.text(TextKey::Refresh), "Actualiser");
+    fn translator_reads_static_copy_from_fluent_catalogs() {
         assert_eq!(
-            translator.text(TextKey::SyncDashboard),
-            "Tableau de synchronisation"
+            Translator::new(Language::English).text(TextKey::Refresh),
+            "Refresh"
+        );
+        assert_eq!(
+            Translator::new(Language::French).text(TextKey::Refresh),
+            "Actualiser"
+        );
+        assert_eq!(
+            Translator::new(Language::German).text(TextKey::Language),
+            "Sprache"
+        );
+    }
+
+    #[test]
+    fn translator_reads_dynamic_copy_from_fluent_catalogs() {
+        let english = Translator::new(Language::English);
+
+        assert_eq!(english.target_matches(1), "1 match");
+        assert_eq!(english.target_matches(2), "2 matches");
+        assert_eq!(english.level_label(39), "Level 39");
+        assert_eq!(
+            english.level_summary(26, 30, "explorer"),
+            "Levels 26-30 explorer"
         );
     }
 
@@ -641,17 +692,6 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(selectable, SUPPORTED_LANGUAGES);
-    }
-
-    #[test]
-    fn non_english_supported_languages_fall_back_to_english_ui_copy() {
-        for language in Language::all()
-            .iter()
-            .copied()
-            .filter(|language| language.stfc_language().is_some() && *language != Language::French)
-        {
-            assert_eq!(Translator::new(language).text(TextKey::Refresh), "Refresh");
-        }
     }
 
     #[test]

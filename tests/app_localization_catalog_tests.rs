@@ -4,6 +4,7 @@ use std::path::Path;
 
 use fluent_templates::fluent_bundle::FluentValue;
 use fluent_templates::{static_loader, Loader};
+use stfc_crew_optimizer_rust::i18n::Language;
 use unic_langid::langid;
 
 static_loader! {
@@ -14,16 +15,19 @@ static_loader! {
     };
 }
 
-const LOCALES_UNDER_TEST: &[&str] = &[
-    "en", "fr", "de", "it", "es", "pt", "tr", "ru", "ja", "ko", "zh-CN", "zh-HK",
-];
+fn locales_under_test() -> BTreeSet<String> {
+    Language::all()
+        .iter()
+        .map(|language| language.app_locale().to_string())
+        .collect()
+}
 
 #[test]
 fn fluent_locale_catalogs_exist_for_all_app_languages() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
-    for locale in LOCALES_UNDER_TEST {
+    for locale in locales_under_test() {
         assert!(
-            root.join(locale).join("app.ftl").exists(),
+            root.join(&locale).join("app.ftl").exists(),
             "missing locale catalog {locale}"
         );
     }
@@ -54,12 +58,11 @@ fn english_catalog_loads_through_static_loader() {
 fn locale_catalogs_have_same_message_ids_as_english() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
     let english = message_ids(&root.join("en").join("app.ftl"));
-    for locale in LOCALES_UNDER_TEST
-        .iter()
-        .copied()
-        .filter(|locale| *locale != "en")
+    for locale in locales_under_test()
+        .into_iter()
+        .filter(|locale| locale != "en")
     {
-        let ids = message_ids(&root.join(locale).join("app.ftl"));
+        let ids = message_ids(&root.join(&locale).join("app.ftl"));
         assert_eq!(ids, english, "message id mismatch in {locale}");
     }
 }
@@ -145,47 +148,47 @@ fn dynamic_messages_render_arguments_for_all_app_languages() {
         (Cow::from("descriptor"), "explorer".into()),
     ]);
 
-    for locale in LOCALES_UNDER_TEST {
+    for locale in locales_under_test() {
         let lang = locale.parse().expect("valid locale under test");
 
         assert_dynamic_message(
-            locale,
+            &locale,
             "target-matches",
             LOCALES.lookup_with_args(&lang, "target-matches", &count_one_args),
             &["1"],
         );
         assert_dynamic_message(
-            locale,
+            &locale,
             "target-matches",
             LOCALES.lookup_with_args(&lang, "target-matches", &count_two_args),
             &["2"],
         );
         assert_dynamic_message(
-            locale,
+            &locale,
             "unresolved-sources",
             LOCALES.lookup_with_args(&lang, "unresolved-sources", &count_one_args),
             &["1"],
         );
         assert_dynamic_message(
-            locale,
+            &locale,
             "unresolved-sources",
             LOCALES.lookup_with_args(&lang, "unresolved-sources", &count_two_args),
             &["2"],
         );
         assert_dynamic_message(
-            locale,
+            &locale,
             "level-label",
             LOCALES.lookup_with_args(&lang, "level-label", &level_args),
             &["39"],
         );
         assert_dynamic_message(
-            locale,
+            &locale,
             "level-summary-single",
             LOCALES.lookup_with_args(&lang, "level-summary-single", &summary_single_args),
             &["39", "explorer"],
         );
         assert_dynamic_message(
-            locale,
+            &locale,
             "level-summary-range",
             LOCALES.lookup_with_args(&lang, "level-summary-range", &summary_range_args),
             &["26", "30", "explorer"],
