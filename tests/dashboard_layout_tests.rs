@@ -28,9 +28,21 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     );
     assert!(dashboard.contains("fn SyncDashboardPanel("));
     assert!(dashboard.contains("sync_setup: CommunityPatchSetup"));
-    assert!(dashboard.contains("SyncSettingsCopyPanel { setup: sync_setup }"));
-    assert!(dashboard.contains("fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element"));
-    assert!(dashboard.contains("Copy settings"));
+    assert!(dashboard.contains("SyncSettingsCopyPanel { setup: sync_setup, translator }"));
+    assert!(dashboard.contains(
+        "fn SyncSettingsCopyPanel(setup: CommunityPatchSetup, translator: Translator) -> Element"
+    ));
+    assert!(dashboard.contains("translator.text(TextKey::CommunityModSettings)"));
+    assert!(dashboard.contains("translator.text(TextKey::SyncSettingsCopyInstruction)"));
+    assert!(dashboard.contains("translator.text(TextKey::CopySettings)"));
+    assert!(dashboard.contains("translator.text(TextKey::Copied)"));
+    assert!(dashboard.contains("translator.text(TextKey::About)"));
+    assert!(dashboard.contains("translator.text(TextKey::StfcLocalization)"));
+    assert!(dashboard.contains("translator.text(TextKey::AttributionLcarsDescription)"));
+    assert!(!dashboard.contains("\"Community Mod Settings\""));
+    assert!(!dashboard.contains("\"Copy this target into community_patch_settings.toml.\""));
+    assert!(!dashboard.contains("\"STFC localization\""));
+    assert!(!dashboard.contains("\"LCARS Inspired Website Template by \""));
     assert!(dashboard.contains("clipboard_copy_script"));
     assert!(dashboard.contains("Button {"));
     assert!(dashboard.contains("Input {"));
@@ -73,7 +85,7 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains("class: \"lcars-left-frame\""));
     assert!(dashboard.contains("Link {"));
     assert!(dashboard.contains("to: Route::About {}"));
-    assert!(dashboard.contains("LCARS Inspired Website Template by"));
+    assert!(dashboard.contains("href: \"https://www.thelcars.com\""));
     assert!(!dashboard.contains("code { \"{target.id}\" }"));
     assert!(!dashboard.contains("details { class: \"sync-dashboard-panel\""));
     assert!(!dashboard.contains("summary { class: \"sync-dashboard-summary\""));

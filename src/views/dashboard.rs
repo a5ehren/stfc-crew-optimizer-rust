@@ -96,6 +96,12 @@ pub fn Dashboard() -> Element {
     let app_subtitle = translator.text(TextKey::AppSubtitle).to_string();
     let refresh_label = translator.text(TextKey::Refresh).to_string();
     let last_error_label = translator.text(TextKey::LastError).to_string();
+    let about_label = translator.text(TextKey::About).to_string();
+    let stfc_localization_label = translator.text(TextKey::StfcLocalization).to_string();
+    let lcars_attribution = translator.text(TextKey::AttributionLcarsDescription).to_string();
+    let lcars_attribution_parts = lcars_attribution
+        .split_once("www.TheLCARS.com")
+        .map(|(prefix, suffix)| (prefix.to_string(), suffix.to_string()));
     let current = model();
     let query = target_query();
     let query_filter = query.trim().to_lowercase();
@@ -161,7 +167,7 @@ pub fn Dashboard() -> Element {
                                 Link {
                                     class: "lcars-nav-button",
                                     to: Route::About {},
-                                    "About"
+                                    "{about_label}"
                                 }
                                 LanguageSelector { language }
                                 Button {
@@ -192,7 +198,7 @@ pub fn Dashboard() -> Element {
                         }
                         if let Some(error) = localization_error.as_ref() {
                             div { class: "error-banner",
-                                strong { "STFC localization" }
+                                strong { "{stfc_localization_label}" }
                                 span { "{error}" }
                             }
                         }
@@ -219,8 +225,13 @@ pub fn Dashboard() -> Element {
                             on_objective: move |next: Objective| objective.set(next),
                         }
                         footer { class: "lcars-attribution",
-                            "LCARS Inspired Website Template by "
-                            a { href: "https://www.thelcars.com", "www.TheLCARS.com" }
+                            if let Some((prefix, suffix)) = lcars_attribution_parts.as_ref() {
+                                "{prefix}"
+                                a { href: "https://www.thelcars.com", "www.TheLCARS.com" }
+                                "{suffix}"
+                            } else {
+                                "{lcars_attribution}"
+                            }
                         }
                     }
                 }
@@ -380,7 +391,7 @@ fn SyncDashboardPanel(
             }
             CollapsibleContent { class: "sync-dashboard-content",
                 Overview { model: model.clone(), translator }
-                SyncSettingsCopyPanel { setup: sync_setup }
+                SyncSettingsCopyPanel { setup: sync_setup, translator }
                 CombatProjectionPanel {
                     translator,
                     ready_ship_count: model.combat_ready_ship_count,
@@ -399,17 +410,21 @@ fn SyncDashboardPanel(
 }
 
 #[component]
-fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element {
+fn SyncSettingsCopyPanel(setup: CommunityPatchSetup, translator: Translator) -> Element {
     let snippet = setup.snippet();
     let copy_script = crate::clipboard_copy_script(&snippet);
     let mut copied = use_signal(|| false);
+    let title = translator.text(TextKey::CommunityModSettings).to_string();
+    let instruction = translator.text(TextKey::SyncSettingsCopyInstruction).to_string();
+    let copied_label = translator.text(TextKey::Copied).to_string();
+    let copy_label = translator.text(TextKey::CopySettings).to_string();
 
     rsx! {
         section { class: "panel sync-settings-panel",
             div { class: "panel-heading sync-settings-heading",
                 div {
-                    h2 { "Community Mod Settings" }
-                    span { class: "summary-note", "Copy this target into community_patch_settings.toml." }
+                    h2 { "{title}" }
+                    span { class: "summary-note", "{instruction}" }
                 }
                 Button {
                     class: "sync-settings-copy-button",
@@ -423,9 +438,9 @@ fn SyncSettingsCopyPanel(setup: CommunityPatchSetup) -> Element {
                         });
                     },
                     if copied() {
-                        "Copied"
+                        "{copied_label}"
                     } else {
-                        "Copy settings"
+                        "{copy_label}"
                     }
                 }
             }
