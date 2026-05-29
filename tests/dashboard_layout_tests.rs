@@ -157,16 +157,23 @@ fn app_imports_upstream_component_module_and_theme() {
     let readme = std::fs::read_to_string(manifest_dir.join("README.md")).expect("read README");
 
     assert!(main_rs.contains("mod components;"));
-    assert!(main_rs.contains("use stfc_crew_optimizer_rust::i18n::Language;"));
+    assert!(
+        main_rs.contains("use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};")
+    );
     assert!(main_rs.contains("let language = use_signal(|| Language::English);"));
+    assert!(main_rs.contains("let translator = Translator::new(language());"));
     assert!(main_rs.contains("use_context_provider(move || language);"));
     assert!(main_rs.contains("static SYNC_SETUP: OnceLock<CommunityPatchSetup>"));
     assert!(main_rs.contains("use_context_provider(move || sync_setup.clone());"));
     assert!(main_rs.contains("StartupSyncSetupModal"));
-    assert!(main_rs.contains("Required prerequisite"));
+    assert!(main_rs.contains("translator: Translator"));
+    assert!(main_rs.contains("translator.text(TextKey::StartupRequiredPrerequisite)"));
+    assert!(main_rs.contains("translator.text(TextKey::StartupConfigureTitle)"));
+    assert!(main_rs.contains("translator.text(TextKey::Dismiss)"));
     assert!(main_rs.contains("https://github.com/netniV/stfc-mod/releases"));
     assert!(main_rs.contains("community_patch_settings.toml"));
-    assert!(main_rs.contains("Copy settings"));
+    assert!(main_rs.contains("translator.text(TextKey::CopySettings)"));
+    assert!(main_rs.contains("translator.text(TextKey::Copied)"));
     assert!(main_rs.contains("navigator.clipboard.writeText"));
     assert!(main_rs.contains("setup_notice.set(None)"));
     assert!(main_rs.contains("const DX_COMPONENTS_THEME: Asset"));

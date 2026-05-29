@@ -10,7 +10,7 @@ use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
 use stfc_crew_optimizer_rust::core::sync_config::{
     load_or_create_sync_receiver_config, CommunityPatchSetup,
 };
-use stfc_crew_optimizer_rust::i18n::Language;
+use stfc_crew_optimizer_rust::i18n::{Language, TextKey, Translator};
 
 use views::Route;
 
@@ -99,6 +99,7 @@ fn App() -> Element {
         .clone();
     let mut setup_notice = use_signal(move || startup_sync_setup.clone());
     let language = use_signal(|| Language::English);
+    let translator = Translator::new(language());
     use_context_provider(move || app_handle.clone());
     use_context_provider(move || sync_setup.clone());
     use_context_provider(move || localization_cache_dir.clone());
@@ -112,6 +113,7 @@ fn App() -> Element {
         if let Some(setup) = setup_notice() {
             StartupSyncSetupModal {
                 setup,
+                translator,
                 on_close: move |_| setup_notice.set(None),
             }
         }
@@ -119,10 +121,23 @@ fn App() -> Element {
 }
 
 #[component]
-fn StartupSyncSetupModal(setup: CommunityPatchSetup, on_close: EventHandler<()>) -> Element {
+fn StartupSyncSetupModal(
+    setup: CommunityPatchSetup,
+    translator: Translator,
+    on_close: EventHandler<()>,
+) -> Element {
     let snippet = setup.snippet();
     let copy_script = clipboard_copy_script(&snippet);
     let mut copied = use_signal(|| false);
+    let required_prerequisite = translator.text(TextKey::StartupRequiredPrerequisite);
+    let configure_title = translator.text(TextKey::StartupConfigureTitle).to_string();
+    let dismiss = translator.text(TextKey::Dismiss).to_string();
+    let mod_prereq_prefix = translator.text(TextKey::StartupModPrereqPrefix).to_string();
+    let mod_releases_link = translator.text(TextKey::StartupModReleasesLink).to_string();
+    let token_missing_before_file = translator.text(TextKey::StartupTokenMissingBeforeFile);
+    let token_missing_after_file = translator.text(TextKey::StartupTokenMissingAfterFile);
+    let copied_label = translator.text(TextKey::Copied).to_string();
+    let copy_label = translator.text(TextKey::CopySettings).to_string();
 
     rsx! {
         div { class: "startup-modal-backdrop",
@@ -133,26 +148,26 @@ fn StartupSyncSetupModal(setup: CommunityPatchSetup, on_close: EventHandler<()>)
                 aria_labelledby: "startup-sync-title",
                 div { class: "startup-modal-header",
                     div {
-                        span { class: "startup-modal-kicker", "Required prerequisite" }
-                        h2 { id: "startup-sync-title", "Configure STFC Mod Sync" }
+                        span { class: "startup-modal-kicker", "{required_prerequisite}" }
+                        h2 { id: "startup-sync-title", "{configure_title}" }
                     }
                     Button {
                         class: "startup-modal-close",
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Sm,
                         onclick: move |_| on_close.call(()),
-                        "Dismiss"
+                        "{dismiss}"
                     }
                 }
                 p {
-                    "Install or update the STFC community mod before syncing: "
-                    a { href: "https://github.com/netniV/stfc-mod/releases", "STFC mod releases" }
+                    "{mod_prereq_prefix} "
+                    a { href: "https://github.com/netniV/stfc-mod/releases", "{mod_releases_link}" }
                     "."
                 }
                 p {
-                    "No crew-optimizer sync token was configured. Add this target to "
+                    "{token_missing_before_file} "
                     code { "community_patch_settings.toml" }
-                    ":"
+                    "{token_missing_after_file}"
                 }
                 div { class: "startup-modal-copy-row",
                     Button {
@@ -167,9 +182,9 @@ fn StartupSyncSetupModal(setup: CommunityPatchSetup, on_close: EventHandler<()>)
                             });
                         },
                         if copied() {
-                            "Copied"
+                            "{copied_label}"
                         } else {
-                            "Copy settings"
+                            "{copy_label}"
                         }
                     }
                 }
