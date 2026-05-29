@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -37,9 +37,10 @@ struct AppStateInner {
 #[derive(Clone, Debug)]
 pub struct AppHandle {
     inner: Arc<RwLock<AppStateInner>>,
+    save_lock: Arc<Mutex<()>>,
     snapshot_path: PathBuf,
     catalog: Arc<StaticCatalog>,
-    combat_catalog: Option<Arc<CombatStaticCatalog>>,
+    combat_catalog: Arc<CombatStaticCatalog>,
     receiver_url: String,
 }
 
@@ -55,9 +56,12 @@ impl AppHandle {
                 snapshot,
                 last_error,
             })),
+            save_lock: Arc::new(Mutex::new(())),
             snapshot_path,
             catalog: Arc::new(catalog),
-            combat_catalog: CombatStaticCatalog::embedded().ok().map(Arc::new),
+            combat_catalog: Arc::new(
+                CombatStaticCatalog::embedded().expect("load embedded combat static catalog"),
+            ),
             receiver_url,
         }
     }
@@ -67,18 +71,34 @@ impl AppHandle {
         batch: &ParsedBatch,
         prime_sync: Option<bool>,
     ) -> Result<(), SnapshotStoreError> {
-        let mut guard = self.inner.write().expect("app state lock poisoned");
-        let mut candidate = guard.snapshot.clone();
-        candidate.apply_batch(batch, prime_sync);
+        let _save_guard = self.save_lock.lock().expect("snapshot save lock poisoned");
+        let candidate = {
+            let guard = self.inner.read().expect("app state lock poisoned");
+            let mut candidate = guard.snapshot.clone();
+            candidate.apply_batch(batch, prime_sync);
+            candidate
+        };
 
         if let Err(error) = save_snapshot(&self.snapshot_path, &candidate) {
-            guard.last_error = Some(error.to_string());
+            self.record_runtime_error(error.to_string());
             return Err(error);
         }
 
+        let mut guard = self.inner.write().expect("app state lock poisoned");
         guard.snapshot = candidate;
         guard.last_error = None;
         Ok(())
+    }
+
+    pub async fn apply_batch_async(
+        &self,
+        batch: ParsedBatch,
+        prime_sync: Option<bool>,
+    ) -> Result<(), SnapshotStoreError> {
+        let app = self.clone();
+        tokio::task::spawn_blocking(move || app.apply_batch(&batch, prime_sync))
+            .await
+            .map_err(|source| SnapshotStoreError::TaskJoin(source.to_string()))?
     }
 
     pub fn record_runtime_error(&self, error: impl Into<String>) {
@@ -97,27 +117,20 @@ impl AppHandle {
             .map(|(row_type, rows)| (row_type.clone(), rows.len()))
             .collect::<Vec<_>>();
         counts.sort_by(|a, b| a.0.cmp(&b.0));
-        let (combat_ready_ship_count, combat_gaps) = self
-            .combat_catalog
-            .as_deref()
-            .map(|catalog| {
-                let readiness = build_projection_sources(&snapshot, catalog);
-                let modifier_aggregation = aggregate_supported_modifiers(&snapshot, catalog);
-                let has_modifier_gaps = !modifier_aggregation.gaps.is_empty();
-                let ready_ship_count = if has_modifier_gaps {
-                    0
-                } else {
-                    readiness.player_ships.len()
-                };
-                let gaps = readiness
-                    .gaps
-                    .into_iter()
-                    .chain(modifier_aggregation.gaps)
-                    .map(|gap| format!("{}: {} ({})", gap.code, gap.subject, gap.detail))
-                    .collect::<Vec<_>>();
-                (ready_ship_count, gaps)
-            })
-            .unwrap_or_default();
+        let readiness = build_projection_sources(&snapshot, &self.combat_catalog);
+        let modifier_aggregation = aggregate_supported_modifiers(&snapshot, &self.combat_catalog);
+        let has_modifier_gaps = !modifier_aggregation.gaps.is_empty();
+        let combat_ready_ship_count = if has_modifier_gaps {
+            0
+        } else {
+            readiness.player_ships.len()
+        };
+        let combat_gaps = readiness
+            .gaps
+            .into_iter()
+            .chain(modifier_aggregation.gaps)
+            .map(|gap| format!("{}: {} ({})", gap.code, gap.subject, gap.detail))
+            .collect::<Vec<_>>();
 
         DashboardModel {
             receiver_url: self.receiver_url.clone(),

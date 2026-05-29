@@ -3,8 +3,9 @@ use std::sync::OnceLock;
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
-use stfc_crew_optimizer_rust::core::receiver::spawn_receiver;
+use stfc_crew_optimizer_rust::core::receiver::{spawn_receiver, SyncToken};
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
+use stfc_crew_optimizer_rust::core::sync_config::load_sync_receiver_config;
 use stfc_crew_optimizer_rust::i18n::Language;
 
 use views::Dashboard;
@@ -32,13 +33,17 @@ const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
 fn main() {
     let bind_addr = "127.0.0.1:38571".to_string();
     let receiver_url = format!("http://{bind_addr}/sync");
-    let snapshot_path = std::env::current_dir()
+    let data_dir = std::env::current_dir()
         .expect("read current directory")
-        .join("data")
-        .join("latest-sync-snapshot.json");
+        .join("data");
+    let snapshot_path = data_dir.join("latest-sync-snapshot.json");
+    let sync_config_path = data_dir.join("sync-receiver-config.json");
+    let sync_config =
+        load_sync_receiver_config(&sync_config_path).expect("load sync receiver config");
+    let sync_token = SyncToken::new(sync_config.sync_token).expect("validate sync token");
     let catalog = StaticCatalog::embedded().expect("load embedded static catalog");
     let app_handle = AppHandle::load(snapshot_path, catalog, receiver_url);
-    let _receiver = match spawn_receiver(app_handle.clone(), bind_addr.clone()) {
+    let _receiver = match spawn_receiver(app_handle.clone(), bind_addr.clone(), sync_token) {
         Ok(handle) => Some(handle),
         Err(error) => {
             app_handle

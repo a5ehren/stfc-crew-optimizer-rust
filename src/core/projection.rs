@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::combat_model::{
-    apply_shield_allocation, combat_triangle_mitigation, weapon_expected_raw_damage_from_stats,
+    apply_shield_allocation, checked_round_to_i64, combat_triangle_mitigation, ensure_finite,
+    weapon_expected_raw_damage_from_stats, CombatMathError,
 };
 use crate::core::combat_modifiers::ModifierTotals;
 use crate::core::combat_static_catalog::HullType;
@@ -62,9 +63,9 @@ pub fn project_single_target(
     }
 
     let attacker_stats =
-        apply_attacker_modifiers(request.attacker.base, request.attacker_modifiers);
+        apply_attacker_modifiers(request.attacker.base, request.attacker_modifiers)?;
     let defender_stats =
-        apply_defender_modifiers(request.defender.base, request.defender_modifiers);
+        apply_defender_modifiers(request.defender.base, request.defender_modifiers)?;
     let mitigation = combat_triangle_mitigation(
         defender_stats.armor_plating,
         defender_stats.shield_absorption,
@@ -77,12 +78,13 @@ pub fn project_single_target(
     let shield_mitigation = (request.defender.base.shield_mitigation
         + request.defender_modifiers.shield_mitigation)
         .clamp(0.0, 1.0);
+    ensure_finite("shield_mitigation", shield_mitigation)?;
     let prepared_weapons = prepare_weapons(
         &request.attacker.weapons,
         request.attacker_modifiers,
         mitigation,
-    );
-    let mut defender_state = combat_state(request.defender.base, request.defender_modifiers);
+    )?;
+    let mut defender_state = combat_state(request.defender.base, request.defender_modifiers)?;
     let initial = defender_state;
     let mut rounds = Vec::new();
 
@@ -135,12 +137,14 @@ pub fn project_single_target(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ProjectionError {
     #[error("attacker has no weapons")]
     NoAttackerWeapons,
     #[error("unsupported {role} hull type {hull_id}")]
     UnsupportedHullType { role: &'static str, hull_id: String },
+    #[error("combat math failed: {0}")]
+    CombatMath(#[from] CombatMathError),
 }
 
 fn ensure_supported_hull_type(
@@ -176,18 +180,24 @@ fn weapon_fires_on_round(weapon: &CombatStaticWeapon, round: u32) -> bool {
     round >= warm_up && (round - warm_up) % cooldown == 0
 }
 
-fn combat_state(stats: CombatBaseStats, modifiers: ModifierTotals) -> CombatState {
-    CombatState {
-        hull: scaled_stat(stats.hull_hp, modifiers.hull_hp).round() as i64,
-        shield: scaled_stat(stats.shield_hp, modifiers.shield_hp).round() as i64,
-    }
+fn combat_state(
+    stats: CombatBaseStats,
+    modifiers: ModifierTotals,
+) -> Result<CombatState, ProjectionError> {
+    Ok(CombatState {
+        hull: checked_round_to_i64(scaled_stat(stats.hull_hp, modifiers.hull_hp)?, "hull_hp")?,
+        shield: checked_round_to_i64(
+            scaled_stat(stats.shield_hp, modifiers.shield_hp)?,
+            "shield_hp",
+        )?,
+    })
 }
 
 fn prepare_weapons(
     weapons: &[CombatStaticWeapon],
     modifiers: ModifierTotals,
     mitigation: f64,
-) -> Vec<PreparedWeapon<'_>> {
+) -> Result<Vec<PreparedWeapon<'_>>, ProjectionError> {
     weapons
         .iter()
         .map(|weapon| {
@@ -195,16 +205,19 @@ fn prepare_weapons(
                 weapon.minimum_damage,
                 weapon.maximum_damage,
                 weapon.shots,
-                scaled_stat(weapon.crit_chance, modifiers.crit_chance),
-                scaled_stat(weapon.crit_modifier, modifiers.crit_modifier),
+                scaled_stat(weapon.crit_chance, modifiers.crit_chance)?,
+                scaled_stat(weapon.crit_modifier, modifiers.crit_modifier)?,
                 1.0 + modifiers.all_damage,
                 modifiers.shot_count,
-            );
-            PreparedWeapon {
+            )?;
+            Ok(PreparedWeapon {
                 weapon,
                 raw_damage,
-                mitigated_damage: ((raw_damage as f64) * (1.0 - mitigation)).round() as i64,
-            }
+                mitigated_damage: checked_round_to_i64(
+                    (raw_damage as f64) * (1.0 - mitigation),
+                    "mitigated_damage",
+                )?,
+            })
         })
         .collect()
 }
@@ -212,32 +225,37 @@ fn prepare_weapons(
 fn apply_attacker_modifiers(
     mut stats: CombatBaseStats,
     modifiers: ModifierTotals,
-) -> CombatBaseStats {
-    stats.accuracy = scaled_stat(stats.accuracy, modifiers.accuracy + modifiers.all_piercing);
+) -> Result<CombatBaseStats, ProjectionError> {
+    stats.accuracy = scaled_stat(stats.accuracy, modifiers.accuracy + modifiers.all_piercing)?;
     stats.armor_piercing = scaled_stat(
         stats.armor_piercing,
         modifiers.armor_piercing + modifiers.all_piercing,
-    );
+    )?;
     stats.shield_piercing = scaled_stat(
         stats.shield_piercing,
         modifiers.shield_piercing + modifiers.all_piercing,
-    );
-    stats
+    )?;
+    Ok(stats)
 }
 
 fn apply_defender_modifiers(
     mut stats: CombatBaseStats,
     modifiers: ModifierTotals,
-) -> CombatBaseStats {
-    stats.dodge = scaled_stat(stats.dodge, modifiers.dodge + modifiers.all_defense);
-    stats.armor_plating = scaled_stat(stats.armor_plating, modifiers.armor + modifiers.all_defense);
+) -> Result<CombatBaseStats, ProjectionError> {
+    stats.dodge = scaled_stat(stats.dodge, modifiers.dodge + modifiers.all_defense)?;
+    stats.armor_plating =
+        scaled_stat(stats.armor_plating, modifiers.armor + modifiers.all_defense)?;
     stats.shield_absorption = scaled_stat(
         stats.shield_absorption,
         modifiers.shield + modifiers.all_defense,
-    );
-    stats
+    )?;
+    Ok(stats)
 }
 
-fn scaled_stat(base: f64, modifier: f64) -> f64 {
-    base * (1.0 + modifier).max(0.0)
+fn scaled_stat(base: f64, modifier: f64) -> Result<f64, ProjectionError> {
+    ensure_finite("base_stat", base)?;
+    ensure_finite("modifier", modifier)?;
+    let scaled = base * (1.0 + modifier).max(0.0);
+    ensure_finite("scaled_stat", scaled)?;
+    Ok(scaled)
 }

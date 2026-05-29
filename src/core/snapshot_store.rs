@@ -31,6 +31,8 @@ pub enum SnapshotStoreError {
         #[source]
         source: std::io::Error,
     },
+    #[error("snapshot persistence task failed: {0}")]
+    TaskJoin(String),
 }
 
 pub fn load_snapshot(path: &Path) -> Result<RawSnapshot, SnapshotStoreError> {

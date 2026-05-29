@@ -113,7 +113,9 @@ pub fn build_projection_sources(
 
 fn static_catalog_gap(subject: &str, error: CombatStaticCatalogError) -> ProjectionGap {
     let code = match error {
-        CombatStaticCatalogError::Decode(_) => "invalid_static_catalog",
+        CombatStaticCatalogError::Decode(_) | CombatStaticCatalogError::InvalidData(_) => {
+            "invalid_static_catalog"
+        }
         CombatStaticCatalogError::MissingHull(_) => "missing_static_hull",
         CombatStaticCatalogError::MissingComponent(_) => "missing_static_component",
     };

@@ -7,13 +7,15 @@ use axum::http::{Request, StatusCode};
 use serde_json::json;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
-use stfc_crew_optimizer_rust::core::receiver::{router, spawn_receiver};
+use stfc_crew_optimizer_rust::core::receiver::{router, spawn_receiver, SyncToken};
 use stfc_crew_optimizer_rust::core::snapshot_store::{load_snapshot, save_snapshot};
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
 use tower::ServiceExt;
 
+const TEST_SYNC_TOKEN: &str = "shared-test-token";
+
 #[tokio::test]
-async fn accepts_sync_post_without_token() {
+async fn accepts_sync_post_with_configured_token() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("latest-sync-snapshot.json");
     let app = AppHandle::load(path, empty_catalog(), "http://127.0.0.1:0".to_string());
@@ -21,6 +23,7 @@ async fn accepts_sync_post_without_token() {
         app.clone(),
         br#"[{"type":"research","rid":42,"level":1}]"#,
         None,
+        Some(TEST_SYNC_TOKEN),
     )
     .await;
 
@@ -32,12 +35,46 @@ async fn accepts_sync_post_without_token() {
 }
 
 #[tokio::test]
+async fn rejects_sync_post_without_configured_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    let app = AppHandle::load(path, empty_catalog(), "http://127.0.0.1:0".to_string());
+    let response = post_sync(
+        app.clone(),
+        br#"[{"type":"research","rid":42,"level":1}]"#,
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(app.dashboard().counts.is_empty());
+}
+
+#[tokio::test]
+async fn rejects_sync_post_with_wrong_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    let app = AppHandle::load(path, empty_catalog(), "http://127.0.0.1:0".to_string());
+    let response = post_sync(
+        app.clone(),
+        br#"[{"type":"research","rid":42,"level":1}]"#,
+        None,
+        Some("wrong-token"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(app.dashboard().counts.is_empty());
+}
+
+#[tokio::test]
 async fn rejects_bad_json_without_changing_state() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("latest-sync-snapshot.json");
     save_research_snapshot(&path, 42, 1);
     let app = AppHandle::load(path, empty_catalog(), "http://127.0.0.1:0".to_string());
-    let response = post_sync(app.clone(), br#"not json"#, None).await;
+    let response = post_sync(app.clone(), br#"not json"#, None, Some(TEST_SYNC_TOKEN)).await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(app.dashboard().counts, vec![("research".to_string(), 1)]);
@@ -56,6 +93,7 @@ async fn records_prime_sync_header() {
         true_app,
         br#"[{"type":"research","rid":42,"level":1}]"#,
         Some("2"),
+        Some(TEST_SYNC_TOKEN),
     )
     .await;
 
@@ -87,6 +125,7 @@ async fn records_prime_sync_header() {
         false_app,
         br#"[{"type":"research","rid":43,"level":1}]"#,
         Some("1"),
+        Some(TEST_SYNC_TOKEN),
     )
     .await;
 
@@ -112,6 +151,7 @@ async fn persistence_failure_returns_500_and_leaves_counts_unchanged() {
         app.clone(),
         br#"[{"type":"research","rid":42,"level":2},{"type":"module","bid":59,"level":1}]"#,
         None,
+        Some(TEST_SYNC_TOKEN),
     )
     .await;
 
@@ -129,7 +169,8 @@ fn spawn_receiver_returns_bind_errors_without_spawning() {
     let path = dir.path().join("latest-sync-snapshot.json");
     let app = AppHandle::load(path, empty_catalog(), format!("http://{bind_addr}"));
 
-    let error = spawn_receiver(app, bind_addr).expect_err("occupied port should fail to bind");
+    let error = spawn_receiver(app, bind_addr, sync_token())
+        .expect_err("occupied port should fail to bind");
 
     assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 }
@@ -138,13 +179,17 @@ async fn post_sync(
     app: AppHandle,
     body: &'static [u8],
     prime_sync: Option<&str>,
+    token_header: Option<&str>,
 ) -> axum::response::Response {
     let mut builder = Request::builder().method("POST").uri("/sync");
     if let Some(prime_sync) = prime_sync {
         builder = builder.header("X-PRIME-SYNC", prime_sync);
     }
+    if let Some(token_header) = token_header {
+        builder = builder.header("stfc-sync-token", token_header);
+    }
 
-    router(app)
+    router(app, sync_token())
         .oneshot(builder.body(Body::from(body)).unwrap())
         .await
         .unwrap()
@@ -180,4 +225,8 @@ fn empty_catalog() -> StaticCatalog {
         ships: Vec::new(),
         officers: Vec::new(),
     }
+}
+
+fn sync_token() -> SyncToken {
+    SyncToken::new(TEST_SYNC_TOKEN).expect("test sync token is valid")
 }

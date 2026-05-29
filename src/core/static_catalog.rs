@@ -177,6 +177,8 @@ struct PortraitAsset {
 pub enum StaticCatalogError {
     #[error("decode static catalog: {0}")]
     Decode(#[from] serde_json::Error),
+    #[error("invalid static catalog: {0}")]
+    InvalidData(String),
 }
 
 impl StaticCatalog {
@@ -186,6 +188,7 @@ impl StaticCatalog {
 
     pub fn from_json(json: &str) -> Result<Self, StaticCatalogError> {
         let mut catalog = serde_json::from_str::<Self>(json)?;
+        catalog.validate()?;
         catalog.attach_target_families();
         catalog.attach_portrait_paths();
         Ok(catalog)
@@ -342,6 +345,98 @@ impl StaticCatalog {
                 target.family_id = target_family_slug(target);
             }
         }
+    }
+
+    fn validate(&self) -> Result<(), StaticCatalogError> {
+        for effects in self
+            .research
+            .values()
+            .chain(self.modules.values())
+            .chain(self.buffs_by_id.values())
+        {
+            validate_catalog_effects(effects)?;
+        }
+        for tiers in self.forbidden_tech.values() {
+            for effects in tiers.values() {
+                validate_catalog_effects(effects)?;
+            }
+        }
+        for target in &self.targets {
+            validate_nonnegative_finite(&format!("target {} attack", target.id), target.attack)?;
+            validate_nonnegative_finite(&format!("target {} defense", target.id), target.defense)?;
+            validate_nonnegative_finite(&format!("target {} hull", target.id), target.hull)?;
+            validate_nonnegative_finite(
+                &format!("target {} standard_loot", target.id),
+                target.standard_loot,
+            )?;
+            validate_nonnegative_finite(
+                &format!("target {} chest_loot", target.id),
+                target.chest_loot,
+            )?;
+            validate_nonnegative_finite(
+                &format!("target {} faction_reputation", target.id),
+                target.faction_reputation,
+            )?;
+        }
+        for ship in &self.ships {
+            validate_nonnegative_finite(&format!("ship {} attack", ship.id), ship.attack)?;
+            validate_nonnegative_finite(&format!("ship {} defense", ship.id), ship.defense)?;
+            validate_nonnegative_finite(&format!("ship {} hull", ship.id), ship.hull)?;
+        }
+        for officer in &self.officers {
+            validate_nonnegative_finite(
+                &format!("officer {} attack_bonus", officer.id),
+                officer.attack_bonus,
+            )?;
+            validate_nonnegative_finite(
+                &format!("officer {} defense_bonus", officer.id),
+                officer.defense_bonus,
+            )?;
+            validate_nonnegative_finite(
+                &format!("officer {} loot_bonus", officer.id),
+                officer.loot_bonus,
+            )?;
+            validate_nonnegative_finite(
+                &format!("officer {} rep_bonus", officer.id),
+                officer.rep_bonus,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_catalog_effects(effects: &[CatalogEffect]) -> Result<(), StaticCatalogError> {
+    for effect in effects {
+        for value in &effect.values {
+            validate_finite(
+                &format!(
+                    "effect {} value for source {}",
+                    effect.modifier_code, effect.source_id
+                ),
+                *value,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_finite(label: &str, value: f64) -> Result<(), StaticCatalogError> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(StaticCatalogError::InvalidData(format!(
+            "{label} must be finite"
+        )))
+    }
+}
+
+fn validate_nonnegative_finite(label: &str, value: f64) -> Result<(), StaticCatalogError> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(())
+    } else {
+        Err(StaticCatalogError::InvalidData(format!(
+            "{label} must be nonnegative and finite"
+        )))
     }
 }
 

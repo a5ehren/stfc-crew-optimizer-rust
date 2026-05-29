@@ -1,4 +1,13 @@
 use crate::core::combat_static_catalog::{CombatStaticWeapon, HullType};
+use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum CombatMathError {
+    #[error("{field} must be finite")]
+    NonFinite { field: &'static str },
+    #[error("{field} is outside the supported i64 range: {value}")]
+    OutOfRange { field: &'static str, value: f64 },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullWeights {
@@ -79,7 +88,7 @@ pub fn weapon_expected_raw_damage(
     weapon: &CombatStaticWeapon,
     damage_multiplier: f64,
     shot_count_modifier: f64,
-) -> i64 {
+) -> Result<i64, CombatMathError> {
     weapon_expected_raw_damage_from_stats(
         weapon.minimum_damage,
         weapon.maximum_damage,
@@ -99,19 +108,30 @@ pub fn weapon_expected_raw_damage_from_stats(
     crit_modifier: f64,
     damage_multiplier: f64,
     shot_count_modifier: f64,
-) -> i64 {
-    let shots = shots.round().max(0.0) as i64;
+) -> Result<i64, CombatMathError> {
+    ensure_finite("minimum_damage", minimum_damage)?;
+    ensure_finite("maximum_damage", maximum_damage)?;
+    ensure_finite("shots", shots)?;
+    ensure_finite("crit_chance", crit_chance)?;
+    ensure_finite("crit_modifier", crit_modifier)?;
+    ensure_finite("damage_multiplier", damage_multiplier)?;
+    ensure_finite("shot_count_modifier", shot_count_modifier)?;
+
+    let shots = checked_round_to_i64(shots.max(0.0), "shots")?;
     if shots == 0 {
-        return 0;
+        return Ok(0);
     }
 
-    let effective_shots = (shots + shot_count_modifier.round() as i64).max(0);
+    let shot_count_modifier = checked_round_to_i64(shot_count_modifier, "shot_count_modifier")?;
+    let effective_shots = shots.saturating_add(shot_count_modifier).max(0);
     let base_midpoint = (minimum_damage + maximum_damage) / 2.0;
     let damage_per_shot = base_midpoint / shots as f64;
     let crit_multiplier = 1.0 + crit_chance.max(0.0) * (crit_modifier - 1.0).max(0.0);
 
-    (damage_per_shot * effective_shots as f64 * crit_multiplier * damage_multiplier.max(0.0))
-        .round() as i64
+    checked_round_to_i64(
+        damage_per_shot * effective_shots as f64 * crit_multiplier * damage_multiplier.max(0.0),
+        "raw_damage",
+    )
 }
 
 pub fn apply_shield_allocation(
@@ -129,5 +149,23 @@ pub fn apply_shield_allocation(
         shield,
         hull,
         remaining_shield: (shield_available - shield).max(0),
+    }
+}
+
+pub fn checked_round_to_i64(value: f64, field: &'static str) -> Result<i64, CombatMathError> {
+    ensure_finite(field, value)?;
+    let rounded = value.round();
+    if rounded < i64::MIN as f64 || rounded > i64::MAX as f64 {
+        Err(CombatMathError::OutOfRange { field, value })
+    } else {
+        Ok(rounded as i64)
+    }
+}
+
+pub fn ensure_finite(field: &'static str, value: f64) -> Result<(), CombatMathError> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(CombatMathError::NonFinite { field })
     }
 }

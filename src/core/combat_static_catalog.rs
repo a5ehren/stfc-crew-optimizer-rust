@@ -152,6 +152,8 @@ pub struct CombatStaticShip {
 pub enum CombatStaticCatalogError {
     #[error("decode combat static catalog: {0}")]
     Decode(#[from] serde_json::Error),
+    #[error("invalid combat static catalog: {0}")]
+    InvalidData(String),
     #[error("missing static hull {0}")]
     MissingHull(String),
     #[error("missing static component {0}")]
@@ -164,7 +166,9 @@ impl CombatStaticCatalog {
     }
 
     pub fn from_json(json: &str) -> Result<Self, CombatStaticCatalogError> {
-        Ok(serde_json::from_str(json)?)
+        let catalog = serde_json::from_str::<Self>(json)?;
+        catalog.validate()?;
+        Ok(catalog)
     }
 
     pub fn static_ship(
@@ -222,6 +226,162 @@ impl CombatStaticCatalog {
             weapons,
         })
     }
+
+    fn validate(&self) -> Result<(), CombatStaticCatalogError> {
+        for (hull_key, hull) in &self.hulls {
+            validate_non_empty("hull id", &hull.id)?;
+            if hull_key != &hull.id {
+                return invalid(format!(
+                    "hull key {hull_key} does not match hull id {}",
+                    hull.id
+                ));
+            }
+        }
+
+        for (component_key, component) in &self.components {
+            validate_non_empty("component id", &component.id)?;
+            if component_key != &component.id {
+                return invalid(format!(
+                    "component key {component_key} does not match component id {}",
+                    component.id
+                ));
+            }
+            validate_base_stats(&format!("component {}", component.id), component.stats)?;
+            if let Some(weapon) = &component.weapon {
+                validate_weapon(&component.id, weapon)?;
+            }
+        }
+
+        for (hull_id, tiers) in &self.ship_tier_modifiers {
+            validate_non_empty("ship tier hull id", hull_id)?;
+            for (tier, stats) in tiers {
+                if tier.parse::<i64>().ok().filter(|tier| *tier > 0).is_none() {
+                    return invalid(format!("ship tier {hull_id}/{tier} must be positive"));
+                }
+                validate_base_stats(&format!("ship tier {hull_id}/{tier}"), *stats)?;
+            }
+        }
+
+        for effects in self.modifier_effects.values() {
+            for effect in effects {
+                validate_non_empty("modifier source id", &effect.source_id)?;
+                validate_non_empty("modifier code", &effect.modifier_code)?;
+                for value in &effect.values {
+                    validate_finite(
+                        &format!(
+                            "modifier {} value for source {}",
+                            effect.modifier_code, effect.source_id
+                        ),
+                        *value,
+                    )?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn validate_weapon(
+    fallback_id: &str,
+    weapon: &CombatStaticWeapon,
+) -> Result<(), CombatStaticCatalogError> {
+    let weapon_id = if weapon.id.trim().is_empty() {
+        fallback_id
+    } else {
+        &weapon.id
+    };
+    validate_nonnegative_finite(
+        &format!("weapon {weapon_id} minimum_damage"),
+        weapon.minimum_damage,
+    )?;
+    validate_nonnegative_finite(
+        &format!("weapon {weapon_id} maximum_damage"),
+        weapon.maximum_damage,
+    )?;
+    validate_positive_finite(&format!("weapon {weapon_id} shots"), weapon.shots)?;
+    if weapon.warm_up < 0 {
+        return invalid(format!("weapon {weapon_id} warm_up must be nonnegative"));
+    }
+    if weapon.cooldown <= 0 {
+        return invalid(format!("weapon {weapon_id} cooldown must be positive"));
+    }
+    validate_nonnegative_finite(&format!("weapon {weapon_id} accuracy"), weapon.accuracy)?;
+    validate_nonnegative_finite(
+        &format!("weapon {weapon_id} penetration"),
+        weapon.penetration,
+    )?;
+    validate_nonnegative_finite(&format!("weapon {weapon_id} modulation"), weapon.modulation)?;
+    validate_nonnegative_finite(
+        &format!("weapon {weapon_id} crit_chance"),
+        weapon.crit_chance,
+    )?;
+    validate_nonnegative_finite(
+        &format!("weapon {weapon_id} crit_modifier"),
+        weapon.crit_modifier,
+    )?;
+    Ok(())
+}
+
+fn validate_base_stats(
+    label: &str,
+    stats: CombatBaseStats,
+) -> Result<(), CombatStaticCatalogError> {
+    validate_nonnegative_finite(&format!("{label} hull_hp"), stats.hull_hp)?;
+    validate_nonnegative_finite(&format!("{label} shield_hp"), stats.shield_hp)?;
+    validate_nonnegative_finite(&format!("{label} armor_plating"), stats.armor_plating)?;
+    validate_nonnegative_finite(
+        &format!("{label} shield_absorption"),
+        stats.shield_absorption,
+    )?;
+    validate_nonnegative_finite(
+        &format!("{label} shield_mitigation"),
+        stats.shield_mitigation,
+    )?;
+    validate_nonnegative_finite(&format!("{label} dodge"), stats.dodge)?;
+    validate_nonnegative_finite(&format!("{label} accuracy"), stats.accuracy)?;
+    validate_nonnegative_finite(&format!("{label} armor_piercing"), stats.armor_piercing)?;
+    validate_nonnegative_finite(&format!("{label} shield_piercing"), stats.shield_piercing)?;
+    validate_nonnegative_finite(&format!("{label} hull_piercing"), stats.hull_piercing)?;
+    validate_nonnegative_finite(&format!("{label} crit_chance"), stats.crit_chance)?;
+    validate_nonnegative_finite(&format!("{label} crit_modifier"), stats.crit_modifier)?;
+    Ok(())
+}
+
+fn validate_non_empty(label: &str, value: &str) -> Result<(), CombatStaticCatalogError> {
+    if value.trim().is_empty() {
+        invalid(format!("{label} must not be empty"))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_positive_finite(label: &str, value: f64) -> Result<(), CombatStaticCatalogError> {
+    if value.is_finite() && value > 0.0 {
+        Ok(())
+    } else {
+        invalid(format!("{label} must be positive and finite"))
+    }
+}
+
+fn validate_nonnegative_finite(label: &str, value: f64) -> Result<(), CombatStaticCatalogError> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(())
+    } else {
+        invalid(format!("{label} must be nonnegative and finite"))
+    }
+}
+
+fn validate_finite(label: &str, value: f64) -> Result<(), CombatStaticCatalogError> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        invalid(format!("{label} must be finite"))
+    }
+}
+
+fn invalid<T>(message: String) -> Result<T, CombatStaticCatalogError> {
+    Err(CombatStaticCatalogError::InvalidData(message))
 }
 
 impl CombatBaseStats {

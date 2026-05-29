@@ -207,6 +207,22 @@ fn reports_missing_static_ship_inputs() {
 }
 
 #[test]
+fn rejects_invalid_static_combat_numbers() {
+    let error = CombatStaticCatalog::from_json(INVALID_NUMBERS_FIXTURE)
+        .expect_err("invalid combat numbers fail catalog load");
+
+    assert!(error.to_string().contains("component armor-1 hull_hp"));
+}
+
+#[test]
+fn rejects_invalid_static_weapon_schedule() {
+    let error = CombatStaticCatalog::from_json(INVALID_WEAPON_FIXTURE)
+        .expect_err("invalid weapon schedule fails catalog load");
+
+    assert!(error.to_string().contains("weapon weapon-1 shots"));
+}
+
+#[test]
 fn loads_embedded_combat_catalog() {
     let catalog = CombatStaticCatalog::embedded().expect("embedded combat catalog parses");
 
@@ -273,5 +289,60 @@ const FIXTURE: &str = r#"{
       }
     }
   },
+  "modifier_effects": {}
+}"#;
+
+const INVALID_NUMBERS_FIXTURE: &str = r#"{
+  "build_label": "combat-fixture",
+  "hulls": {
+    "hull-1": {
+      "id": "hull-1",
+      "name": "Test Battleship",
+      "hull_type": "HULLTYPE_BATTLESHIP",
+      "default_component_ids": ["armor-1"]
+    }
+  },
+  "components": {
+    "armor-1": {
+      "id": "armor-1",
+      "name": "Armor",
+      "component_type": "COMPONENTTYPE_ARMOR",
+      "hull_hp": -1.0
+    }
+  },
+  "ship_tier_modifiers": {},
+  "modifier_effects": {}
+}"#;
+
+const INVALID_WEAPON_FIXTURE: &str = r#"{
+  "build_label": "combat-fixture",
+  "hulls": {
+    "hull-1": {
+      "id": "hull-1",
+      "name": "Test Battleship",
+      "hull_type": "HULLTYPE_BATTLESHIP",
+      "default_component_ids": ["weapon-1"]
+    }
+  },
+  "components": {
+    "weapon-1": {
+      "id": "weapon-1",
+      "name": "Weapon",
+      "component_type": "COMPONENTTYPE_WEAPON",
+      "weapon": {
+        "minimum_damage": 100.0,
+        "maximum_damage": 300.0,
+        "shots": 0.0,
+        "warm_up": 1,
+        "cooldown": 1,
+        "accuracy": 90.0,
+        "penetration": 80.0,
+        "modulation": 60.0,
+        "crit_chance": 0.1,
+        "crit_modifier": 1.5
+      }
+    }
+  },
+  "ship_tier_modifiers": {},
   "modifier_effects": {}
 }"#;

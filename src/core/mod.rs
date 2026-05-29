@@ -11,4 +11,6 @@ pub mod raw_snapshot;
 pub mod receiver;
 pub mod snapshot_store;
 pub mod static_catalog;
+pub mod stfc_localization;
+pub mod sync_config;
 pub mod sync_payload;

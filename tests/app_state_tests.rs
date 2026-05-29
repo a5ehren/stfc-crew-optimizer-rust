@@ -55,6 +55,27 @@ fn failed_save_does_not_update_in_memory_snapshot() {
     assert!(dashboard.last_error.is_some());
 }
 
+#[tokio::test]
+async fn async_apply_batch_persists_without_blocking_receiver_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    let app = AppHandle::load(
+        path.clone(),
+        empty_catalog(),
+        "http://127.0.0.1:0".to_string(),
+    );
+    let batch = parse_sync_body(br#"[{"type":"research","rid":42,"level":2}]"#).unwrap();
+
+    app.apply_batch_async(batch, None)
+        .await
+        .expect("async apply succeeds");
+
+    let loaded = stfc_crew_optimizer_rust::core::snapshot_store::load_snapshot(&path)
+        .expect("snapshot persisted");
+    assert_eq!(loaded.rows("research")[0]["level"], 2);
+    assert_eq!(app.dashboard().counts, vec![("research".to_string(), 1)]);
+}
+
 #[test]
 fn runtime_error_is_visible_on_dashboard() {
     let dir = tempfile::tempdir().unwrap();

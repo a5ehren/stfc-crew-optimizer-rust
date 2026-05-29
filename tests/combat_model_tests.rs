@@ -96,8 +96,31 @@ fn weapon_raw_damage_uses_midpoint_effective_shots_and_expected_crit() {
         crit_modifier: 2.0,
     };
 
-    assert_eq!(weapon_expected_raw_damage(&weapon, 1.0, 0.0), 250);
-    assert_eq!(weapon_expected_raw_damage(&weapon, 1.0, 1.0), 375);
+    assert_eq!(weapon_expected_raw_damage(&weapon, 1.0, 0.0).unwrap(), 250);
+    assert_eq!(weapon_expected_raw_damage(&weapon, 1.0, 1.0).unwrap(), 375);
+}
+
+#[test]
+fn weapon_raw_damage_rejects_non_finite_inputs() {
+    let weapon = CombatStaticWeapon {
+        id: String::new(),
+        name: String::new(),
+        minimum_damage: f64::INFINITY,
+        maximum_damage: 300.0,
+        shots: 2.0,
+        warm_up: 1,
+        cooldown: 1,
+        accuracy: 0.0,
+        penetration: 0.0,
+        modulation: 0.0,
+        crit_chance: 0.25,
+        crit_modifier: 2.0,
+    };
+
+    let error = weapon_expected_raw_damage(&weapon, 1.0, 0.0)
+        .expect_err("non-finite weapon damage is rejected");
+
+    assert!(error.to_string().contains("minimum_damage"));
 }
 
 #[test]
