@@ -1,14 +1,19 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex, RwLock,
+};
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::core::buff_summary::{build_buff_summary, BuffSummary};
 use crate::core::combat_modifiers::aggregate_supported_modifiers;
 use crate::core::combat_static_catalog::CombatStaticCatalog;
 use crate::core::optimizer::{optimize, OptimizationReport, OptimizationRequest};
 use crate::core::player_profile::PlayerProfile;
-use crate::core::projection_input::build_projection_sources;
+use crate::core::projection_input::{build_projection_sources, ProjectionGap};
 use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::snapshot_store::{load_snapshot, save_snapshot, SnapshotStoreError};
 use crate::core::static_catalog::{StaticCatalog, TargetFamily, TargetSpec};
@@ -26,6 +31,8 @@ pub struct DashboardModel {
     pub combat_ready_ship_count: usize,
     pub combat_gap_count: usize,
     pub combat_gaps: Vec<String>,
+    pub modifier_gap_count: usize,
+    pub modifier_gaps: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -38,6 +45,8 @@ struct AppStateInner {
 pub struct AppHandle {
     inner: Arc<RwLock<AppStateInner>>,
     save_lock: Arc<Mutex<()>>,
+    revision: Arc<AtomicU64>,
+    revision_tx: Arc<watch::Sender<u64>>,
     snapshot_path: PathBuf,
     catalog: Arc<StaticCatalog>,
     combat_catalog: Arc<CombatStaticCatalog>,
@@ -51,12 +60,16 @@ impl AppHandle {
             Err(error) => (RawSnapshot::default(), Some(error.to_string())),
         };
 
+        let (revision_tx, _) = watch::channel(0);
+
         Self {
             inner: Arc::new(RwLock::new(AppStateInner {
                 snapshot,
                 last_error,
             })),
             save_lock: Arc::new(Mutex::new(())),
+            revision: Arc::new(AtomicU64::new(0)),
+            revision_tx: Arc::new(revision_tx),
             snapshot_path,
             catalog: Arc::new(catalog),
             combat_catalog: Arc::new(
@@ -87,6 +100,7 @@ impl AppHandle {
         let mut guard = self.inner.write().expect("app state lock poisoned");
         guard.snapshot = candidate;
         guard.last_error = None;
+        self.advance_revision();
         Ok(())
     }
 
@@ -104,6 +118,32 @@ impl AppHandle {
     pub fn record_runtime_error(&self, error: impl Into<String>) {
         let mut guard = self.inner.write().expect("app state lock poisoned");
         guard.last_error = Some(error.into());
+        self.advance_revision();
+    }
+
+    pub fn reload_snapshot_from_disk(&self) -> Result<(), SnapshotStoreError> {
+        let _save_guard = self.save_lock.lock().expect("snapshot save lock poisoned");
+        let snapshot = match load_snapshot(&self.snapshot_path) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.record_runtime_error(error.to_string());
+                return Err(error);
+            }
+        };
+
+        let mut guard = self.inner.write().expect("app state lock poisoned");
+        guard.snapshot = snapshot;
+        guard.last_error = None;
+        self.advance_revision();
+        Ok(())
+    }
+
+    pub fn snapshot_revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    pub fn subscribe_revision(&self) -> watch::Receiver<u64> {
+        self.revision_tx.subscribe()
     }
 
     pub fn dashboard(&self) -> DashboardModel {
@@ -119,16 +159,21 @@ impl AppHandle {
         counts.sort_by(|a, b| a.0.cmp(&b.0));
         let readiness = build_projection_sources(&snapshot, &self.combat_catalog);
         let modifier_aggregation = aggregate_supported_modifiers(&snapshot, &self.combat_catalog);
-        let has_modifier_gaps = !modifier_aggregation.gaps.is_empty();
-        let combat_ready_ship_count = if has_modifier_gaps {
-            0
-        } else {
-            readiness.player_ships.len()
-        };
+        maybe_log_combat_readiness_debug(
+            &counts,
+            readiness.player_ships.len(),
+            &readiness.gaps,
+            &modifier_aggregation.gaps,
+        );
+        let combat_ready_ship_count = readiness.player_ships.len();
         let combat_gaps = readiness
             .gaps
             .into_iter()
-            .chain(modifier_aggregation.gaps)
+            .map(|gap| format!("{}: {} ({})", gap.code, gap.subject, gap.detail))
+            .collect::<Vec<_>>();
+        let modifier_gaps = modifier_aggregation
+            .gaps
+            .into_iter()
             .map(|gap| format!("{}: {} ({})", gap.code, gap.subject, gap.detail))
             .collect::<Vec<_>>();
 
@@ -143,6 +188,8 @@ impl AppHandle {
             combat_ready_ship_count,
             combat_gap_count: combat_gaps.len(),
             combat_gaps,
+            modifier_gap_count: modifier_gaps.len(),
+            modifier_gaps,
         }
     }
 
@@ -162,6 +209,58 @@ impl AppHandle {
         let profile = PlayerProfile::from_snapshot(&snapshot, &self.catalog);
         optimize(&self.catalog, &profile, request)
     }
+
+    fn advance_revision(&self) {
+        let next_revision = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.revision_tx.send(next_revision);
+    }
+}
+
+fn maybe_log_combat_readiness_debug(
+    counts: &[(String, usize)],
+    ready_ship_count: usize,
+    ship_gaps: &[ProjectionGap],
+    modifier_gaps: &[ProjectionGap],
+) {
+    if std::env::var_os("STFC_DEBUG_READINESS").is_none() {
+        return;
+    }
+
+    eprintln!(
+        "[readiness-debug] ready_ship_count={} ship_gaps={} modifier_gaps={} snapshot_counts={:?}",
+        ready_ship_count,
+        ship_gaps.len(),
+        modifier_gaps.len(),
+        counts
+    );
+    eprintln!(
+        "[readiness-debug] ship_gap_codes={:?}",
+        gap_code_counts(ship_gaps)
+    );
+    eprintln!(
+        "[readiness-debug] modifier_gap_codes={:?}",
+        gap_code_counts(modifier_gaps)
+    );
+    for gap in ship_gaps.iter().take(12) {
+        eprintln!(
+            "[readiness-debug] ship_gap_sample code={} subject={} detail={}",
+            gap.code, gap.subject, gap.detail
+        );
+    }
+    for gap in modifier_gaps.iter().take(24) {
+        eprintln!(
+            "[readiness-debug] modifier_gap_sample code={} subject={} detail={}",
+            gap.code, gap.subject, gap.detail
+        );
+    }
+}
+
+fn gap_code_counts(gaps: &[ProjectionGap]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for gap in gaps {
+        *counts.entry(gap.code.clone()).or_insert(0) += 1;
+    }
+    counts
 }
 
 fn catalog_label(catalog: &StaticCatalog) -> String {

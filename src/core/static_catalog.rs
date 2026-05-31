@@ -33,6 +33,8 @@ pub struct StaticCatalog {
     pub ships: Vec<ShipSpec>,
     #[serde(default)]
     pub officers: Vec<OfficerSpec>,
+    #[serde(default)]
+    pub non_crew_officer_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -322,6 +324,12 @@ impl StaticCatalog {
         self.officers
             .iter()
             .find(|officer| officer.id == officer_id)
+    }
+
+    pub fn is_non_crew_officer_id(&self, officer_id: &str) -> bool {
+        self.non_crew_officer_ids
+            .iter()
+            .any(|known_id| known_id == officer_id)
     }
 
     fn attach_portrait_paths(&mut self) {

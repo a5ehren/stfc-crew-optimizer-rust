@@ -15,6 +15,7 @@ sync-dashboard-subtitle = 最新の取得とバフ状態
 combat-projection = 戦闘予測
 ready-ships = 準備済み艦船
 readiness-gaps = 準備不足
+modifier-gaps = Modifier gaps
 no-combat-gaps = 利用可能な戦闘予測の不足はありません。
 target-search = ターゲット検索
 search-by-in-game-name = ゲーム内名で検索

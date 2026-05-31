@@ -103,6 +103,9 @@ fn resolve_officer(
         return None;
     };
     let Some(spec) = catalog.officer_by_id(&officer_id).cloned() else {
+        if catalog.is_non_crew_officer_id(&officer_id) {
+            return None;
+        }
         missing_inputs.push(format!(
             "officer {officer_id} is missing from the static catalog"
         ));

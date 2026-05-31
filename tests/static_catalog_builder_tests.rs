@@ -204,6 +204,279 @@ fn builder_generates_level_variants_from_hull_specs() {
 }
 
 #[test]
+fn builder_marks_nx01_as_xindi_hostile_counter() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("HullSpecs.json"),
+        json!({
+            "hullSpecs": {
+                "1764707521": {
+                    "id": "1764707521",
+                    "idStr": "Hull_L40_Destroyer_Xindi_Aquatic",
+                    "name": "Hull_L40_Destroyer_Xindi_Aquatic",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "339", "locaId": "63050"},
+                    "componentDefaults": []
+                },
+                "101": {
+                    "id": "101",
+                    "idStr": "Hull_L39_Explorer_Mar_Orion_Trader",
+                    "name": "Hull_L39_Explorer_Mar_Orion_Trader",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "5035", "locaId": "20"},
+                    "componentDefaults": []
+                },
+                "2289346504": {
+                    "id": "2289346504",
+                    "idStr": "Hull_G4_Explorer_None_NX01",
+                    "name": "Enterprise NX-01",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 2460000.0,
+                    "idRefs": {"artId": "140", "locaId": "63001"},
+                    "componentDefaults": []
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("ComponentSpecs.json"),
+        json!({"componentSpecs": {}}),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    let targets = catalog["targets"].as_array().expect("targets");
+    let xindi = targets
+        .iter()
+        .find(|target| target["id"] == "target-hull-1764707521")
+        .expect("xindi target generated");
+    let orion = targets
+        .iter()
+        .find(|target| target["id"] == "target-hull-101")
+        .expect("orion target generated");
+
+    assert_eq!(xindi["specialty_ship_id"], "2289346504");
+    assert!(orion.get("specialty_ship_id").is_none() || orion["specialty_ship_id"].is_null());
+}
+
+#[test]
+fn builder_generates_specialty_counter_links_from_ship_bonus_factions() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("HullSpecs.json"),
+        json!({
+            "hullSpecs": {
+                "200": {
+                    "id": "200",
+                    "idStr": "Hull_L39_Explorer_Mar_Counter_Target",
+                    "name": "Hull_L39_Explorer_Mar_Counter_Target",
+                    "type": "HULLTYPE_EXPLORER",
+                    "factionId": "9001",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "34", "locaId": "20"},
+                    "componentDefaults": []
+                },
+                "201": {
+                    "id": "201",
+                    "idStr": "Hull_L39_Explorer_Mar_Normal_Target",
+                    "name": "Hull_L39_Explorer_Mar_Normal_Target",
+                    "type": "HULLTYPE_EXPLORER",
+                    "factionId": "9002",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "35", "locaId": "21"},
+                    "componentDefaults": []
+                },
+                "300": {
+                    "id": "300",
+                    "idStr": "Hull_G4_Explorer_None_CounterShip",
+                    "name": "Counter Ship",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 100000.0,
+                    "idRefs": {"artId": "36", "locaId": "22"},
+                    "componentDefaults": [],
+                    "shipBonuses": ["bonus-300"]
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("ComponentSpecs.json"),
+        json!({"componentSpecs": {}}),
+    );
+    write_json(
+        decoded_dir.join("ShipBonusBuffSpecs.json"),
+        json!({
+            "shipBonusSpecs": {
+                "bonus-300": {
+                    "buffId": "bonus-300",
+                    "modifierCode": "2",
+                    "attributes": {"factionId": "9001"},
+                    "conditionCodes": ["17"],
+                    "rankedBuffValues": [1.0]
+                }
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    let counter_target = catalog["targets"]
+        .as_array()
+        .expect("targets")
+        .iter()
+        .find(|target| target["id"] == "target-hull-200")
+        .expect("counter target generated");
+    let normal_target = catalog["targets"]
+        .as_array()
+        .expect("targets")
+        .iter()
+        .find(|target| target["id"] == "target-hull-201")
+        .expect("normal target generated");
+    let counter_ship = catalog["ships"]
+        .as_array()
+        .expect("ships")
+        .iter()
+        .find(|ship| ship["id"] == "300")
+        .expect("counter ship generated");
+
+    assert_eq!(counter_target["specialty_ship_id"], "300");
+    assert!(
+        normal_target.get("specialty_ship_id").is_none()
+            || normal_target["specialty_ship_id"].is_null()
+    );
+    assert_eq!(
+        counter_ship["specialty_target_ids"],
+        json!(["target-hull-200"])
+    );
+}
+
+#[test]
+fn builder_keeps_target_specialty_unset_when_multiple_ships_counter_same_target() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("HullSpecs.json"),
+        json!({
+            "hullSpecs": {
+                "200": {
+                    "id": "200",
+                    "idStr": "Hull_L39_Explorer_Mar_Shared_Target",
+                    "name": "Hull_L39_Explorer_Mar_Shared_Target",
+                    "type": "HULLTYPE_EXPLORER",
+                    "factionId": "9001",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "34", "locaId": "20"},
+                    "componentDefaults": []
+                },
+                "300": {
+                    "id": "300",
+                    "idStr": "Hull_G4_Explorer_None_FirstCounterShip",
+                    "name": "First Counter Ship",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 100000.0,
+                    "idRefs": {"artId": "36", "locaId": "22"},
+                    "componentDefaults": [],
+                    "shipBonuses": ["bonus-300"]
+                },
+                "301": {
+                    "id": "301",
+                    "idStr": "Hull_G4_Explorer_None_SecondCounterShip",
+                    "name": "Second Counter Ship",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 100000.0,
+                    "idRefs": {"artId": "37", "locaId": "23"},
+                    "componentDefaults": [],
+                    "shipBonuses": ["bonus-301"]
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("ComponentSpecs.json"),
+        json!({"componentSpecs": {}}),
+    );
+    write_json(
+        decoded_dir.join("ShipBonusBuffSpecs.json"),
+        json!({
+            "shipBonusSpecs": {
+                "bonus-300": {"attributes": {"factionId": "9001"}},
+                "bonus-301": {"attributes": {"factionId": "9001"}}
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    let shared_target = catalog["targets"]
+        .as_array()
+        .expect("targets")
+        .iter()
+        .find(|target| target["id"] == "target-hull-200")
+        .expect("shared target generated");
+    let first_ship = catalog["ships"]
+        .as_array()
+        .expect("ships")
+        .iter()
+        .find(|ship| ship["id"] == "300")
+        .expect("first ship generated");
+    let second_ship = catalog["ships"]
+        .as_array()
+        .expect("ships")
+        .iter()
+        .find(|ship| ship["id"] == "301")
+        .expect("second ship generated");
+
+    assert!(
+        shared_target.get("specialty_ship_id").is_none()
+            || shared_target["specialty_ship_id"].is_null()
+    );
+    assert_eq!(
+        first_ship["specialty_target_ids"],
+        json!(["target-hull-200"])
+    );
+    assert_eq!(
+        second_ship["specialty_target_ids"],
+        json!(["target-hull-200"])
+    );
+}
+
+#[test]
 fn builder_uses_localized_hull_names_before_internal_tokens() {
     let dir = tempfile::tempdir().expect("temp dir");
     let decoded_dir = dir.path().join("decoded-static");
@@ -386,6 +659,58 @@ fn builder_uses_stfc_localization_cache_for_ships_and_officers() {
     assert_eq!(catalog["ships"][0]["loca_id"], "45031");
     assert_eq!(catalog["officers"][0]["display_name"], "Capitaine test");
     assert_eq!(catalog["officers"][0]["loca_id"], "54002");
+}
+
+#[test]
+fn builder_records_commanders_as_non_crew_officer_ids() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("OfficerSpecs.json"),
+        json!({
+            "officerSpecs": {
+                "captain-1": {
+                    "id": "captain-1",
+                    "idRefs": {"locaId": "54002", "artId": "150"},
+                    "abilityIds": ["ability-1"]
+                },
+                "commander-1": {
+                    "id": "commander-1",
+                    "officerType": "OFFICERTYPE_COMMANDER",
+                    "idRefs": {"locaId": "70000", "artId": "151"}
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("OfficerAbilityBuffSpecs.json"),
+        json!({
+            "officerAbilitySpecs": {
+                "ability-1": {
+                    "id": "ability-1",
+                    "modifierCode": "27",
+                    "rankedBuffValues": [0.5],
+                    "op": "BUFFOPERATION_ADD"
+                }
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    assert_eq!(catalog["officers"].as_array().expect("officers").len(), 1);
+    assert_eq!(catalog["non_crew_officer_ids"], json!(["commander-1"]));
 }
 
 #[test]

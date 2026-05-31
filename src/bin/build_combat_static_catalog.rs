@@ -104,14 +104,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for file_name in [
         "ResearchSpecs.json",
-        "StarbaseBuffs.json",
-        "ForbiddenTechBuffs.json",
         "ShipBonusBuffSpecs.json",
         "ShipLevelUpBonusBuffsSpecs.json",
     ] {
         if let Some(value) = read_optional_json(&decoded_dir.join(file_name))? {
             collect_effect_table(&mut catalog, &value, &mut stats);
         }
+    }
+    if let Some(value) = read_optional_json(&decoded_dir.join("StarbaseBuffs.json"))? {
+        collect_module_effects(&mut catalog, &value, &mut stats);
+    }
+    if let (Some(specs), Some(buffs)) = (
+        read_optional_json(&decoded_dir.join("ForbiddenTechSpecs.json"))?,
+        read_optional_json(&decoded_dir.join("ForbiddenTechBuffs.json"))?,
+    ) {
+        collect_forbidden_tech_effects(&mut catalog, &specs, &buffs, &mut stats);
     }
 
     let json = serde_json::to_string(&catalog)?;
@@ -170,14 +177,17 @@ fn collect_hulls(value: &Value, stats: &mut GenerationStats) -> BTreeMap<String,
             stats.malformed_hulls += 1;
             continue;
         };
-        let hull_type =
-            string_field(hull, &["hull_type", "hullType", "type"]).unwrap_or("HULLTYPE_UNKNOWN");
+        let id_str = string_field(hull, &["idStr", "internalId", "name"]).unwrap_or("");
+        let hull_type = inferred_hull_type(
+            string_field(hull, &["hull_type", "hullType", "type"]),
+            id_str,
+        );
         hulls.insert(
             id.to_string(),
             CompactHull {
                 id: id.to_string(),
                 name: source_name(hull, id),
-                hull_type: hull_type.to_string(),
+                hull_type,
                 default_component_ids: string_array_field(
                     hull,
                     &[
@@ -195,6 +205,27 @@ fn collect_hulls(value: &Value, stats: &mut GenerationStats) -> BTreeMap<String,
         );
     }
     hulls
+}
+
+fn inferred_hull_type(raw_hull_type: Option<&str>, id_str: &str) -> String {
+    let raw_hull_type = raw_hull_type.unwrap_or_default();
+    if !raw_hull_type.is_empty() && raw_hull_type != "HULLTYPE_UNKNOWN" {
+        return raw_hull_type.to_string();
+    }
+
+    if id_str.contains("_Battleship_") {
+        "HULLTYPE_BATTLESHIP".to_string()
+    } else if id_str.contains("_Explorer_") {
+        "HULLTYPE_EXPLORER".to_string()
+    } else if id_str.contains("_Destroyer_") {
+        "HULLTYPE_DESTROYER".to_string()
+    } else if id_str.contains("_Survey_") {
+        "HULLTYPE_SURVEY".to_string()
+    } else if id_str.contains("_Armada") {
+        "HULLTYPE_ARMADATARGET".to_string()
+    } else {
+        "HULLTYPE_UNKNOWN".to_string()
+    }
 }
 
 fn collect_components(
@@ -351,6 +382,12 @@ fn collect_effect_table(
                     rows.push(row);
                 }
             }
+        } else if !has_direct_effect_shape(source) {
+            catalog
+                .modifier_effects
+                .entry(source_id.to_string())
+                .or_default();
+            continue;
         } else if let Some(row) = compact_effect(source_id, &source_name, source, stats) {
             rows.push(row);
         }
@@ -363,6 +400,88 @@ fn collect_effect_table(
                 .extend(rows);
         }
     }
+}
+
+fn collect_module_effects(
+    catalog: &mut CompactCombatCatalog,
+    value: &Value,
+    stats: &mut GenerationStats,
+) {
+    for (fallback_id, effect) in collection_entries(value, &["starbaseBuffsSpecs", "buffs"]) {
+        let Some(buff_id) = string_field(effect, &["id", "buffId", "effectId"]).or(fallback_id)
+        else {
+            stats.malformed_effects += 1;
+            continue;
+        };
+        let module_id = effect
+            .pointer("/attributes/moduleId")
+            .and_then(Value::as_str)
+            .unwrap_or(buff_id);
+        let source_name = source_name(effect, module_id);
+        if let Some(row) = compact_effect(module_id, &source_name, effect, stats) {
+            catalog
+                .modifier_effects
+                .entry(module_id.to_string())
+                .or_default()
+                .push(row);
+        }
+    }
+}
+
+fn collect_forbidden_tech_effects(
+    catalog: &mut CompactCombatCatalog,
+    specs: &Value,
+    buffs: &Value,
+    stats: &mut GenerationStats,
+) {
+    let effect_lookup = effect_lookup(buffs);
+    for (fallback_id, tech) in collection_entries(specs, &["forbiddenTechSpecs", "techs"]) {
+        let Some(tech_id) = string_field(tech, &["id", "forbiddenTechId"]).or(fallback_id) else {
+            stats.malformed_effects += 1;
+            continue;
+        };
+        let source_name = source_name(tech, tech_id);
+        let mut rows = Vec::new();
+        if let Some(tiers) = tech.get("tiers").and_then(Value::as_array) {
+            for tier in tiers {
+                if let Some(effect_ids) =
+                    string_array_field_opt(tier, &["buffEffectsIds", "effectIds", "effectsIds"])
+                {
+                    for effect_id in effect_ids {
+                        let Some(effect) = effect_lookup.get(effect_id.as_str()) else {
+                            stats.malformed_effects += 1;
+                            continue;
+                        };
+                        if let Some(row) = compact_effect(tech_id, &source_name, effect, stats) {
+                            rows.push(row);
+                        }
+                    }
+                }
+            }
+        }
+        if rows.is_empty() {
+            catalog
+                .modifier_effects
+                .entry(tech_id.to_string())
+                .or_default();
+        } else {
+            catalog
+                .modifier_effects
+                .entry(tech_id.to_string())
+                .or_default()
+                .extend(rows);
+        }
+    }
+}
+
+fn has_direct_effect_shape(source: &Value) -> bool {
+    string_field(source, &["modifierCode", "modifier_code", "modifier"]).is_some()
+        || nested_value(
+            source,
+            &["rankedBuffValues", "rankedValues", "values", "buffValues"],
+        )
+        .is_some()
+        || string_field(source, &["op", "operation"]).is_some()
 }
 
 fn effect_lookup(value: &Value) -> BTreeMap<String, &Value> {

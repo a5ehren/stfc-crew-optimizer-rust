@@ -52,6 +52,17 @@ pub fn Dashboard() -> Element {
     let app = use_context::<AppHandle>();
     let initial_app = app.clone();
     let mut model = use_signal(move || initial_app.dashboard());
+    let refresh_app = app.clone();
+    let mut refresh_model = model;
+    let _dashboard_refresh = use_resource(move || {
+        let refresh_app = refresh_app.clone();
+        let mut revision_receiver = refresh_app.subscribe_revision();
+        async move {
+            while revision_receiver.changed().await.is_ok() {
+                refresh_model.set(refresh_app.dashboard());
+            }
+        }
+    });
     let mut target_query = use_signal(String::new);
     let mut selected_family_id_signal = use_signal(|| None::<String>);
     let mut selected_target_id_signal = use_signal(|| None::<String>);
@@ -176,7 +187,7 @@ pub fn Dashboard() -> Element {
                                     class: "refresh-button",
                                     size: ButtonSize::Default,
                                     variant: ButtonVariant::Primary,
-                                    onclick: move |_| model.set(app.dashboard()),
+                                    onclick: move |_| reload_dashboard_from_disk(&app, &mut model),
                                     "{refresh_label}"
                                 }
                             }
@@ -242,6 +253,11 @@ pub fn Dashboard() -> Element {
             }
         }
     }
+}
+
+fn reload_dashboard_from_disk(app: &AppHandle, model: &mut Signal<DashboardModel>) {
+    let _ = app.reload_snapshot_from_disk();
+    model.set(app.dashboard());
 }
 
 #[component]
@@ -401,6 +417,8 @@ fn SyncDashboardPanel(
                     ready_ship_count: model.combat_ready_ship_count,
                     gap_count: model.combat_gap_count,
                     gaps: model.combat_gaps.clone(),
+                    modifier_gap_count: model.modifier_gap_count,
+                    modifier_gaps: model.modifier_gaps.clone(),
                 }
                 CountsPanel { counts: model.counts.clone(), translator }
                 BuffSummaryPanel {
@@ -463,10 +481,18 @@ fn CombatProjectionPanel(
     ready_ship_count: usize,
     gap_count: usize,
     gaps: Vec<String>,
+    modifier_gap_count: usize,
+    modifier_gaps: Vec<String>,
 ) -> Element {
     let title = translator.text(TextKey::CombatProjection).to_string();
     let no_gaps = translator.text(TextKey::NoCombatGaps).to_string();
+    let readiness_gaps_label = translator.text(TextKey::ReadinessGaps).to_string();
+    let modifier_gaps_label = translator.text(TextKey::ModifierGaps).to_string();
     let gaps = gaps
+        .iter()
+        .map(|gap| translator.diagnostic(gap))
+        .collect::<Vec<_>>();
+    let modifier_gaps = modifier_gaps
         .iter()
         .map(|gap| translator.diagnostic(gap))
         .collect::<Vec<_>>();
@@ -478,14 +504,26 @@ fn CombatProjectionPanel(
             }
             div { class: "stat-grid",
                 MetadataTile { label: translator.text(TextKey::ReadyShips).to_string(), value: ready_ship_count.to_string() }
-                MetadataTile { label: translator.text(TextKey::ReadinessGaps).to_string(), value: gap_count.to_string() }
+                MetadataTile { label: readiness_gaps_label.clone(), value: gap_count.to_string() }
+                MetadataTile { label: modifier_gaps_label.clone(), value: modifier_gap_count.to_string() }
             }
-            if gaps.is_empty() {
+            if gaps.is_empty() && modifier_gaps.is_empty() {
                 p { class: "empty-state", "{no_gaps}" }
             } else {
-                ul { class: "detail-list",
-                    for gap in gaps.iter() {
-                        li { "{gap}" }
+                if !gaps.is_empty() {
+                    h3 { "{readiness_gaps_label}" }
+                    ul { class: "detail-list",
+                        for gap in gaps.iter() {
+                            li { "{gap}" }
+                        }
+                    }
+                }
+                if !modifier_gaps.is_empty() {
+                    h3 { "{modifier_gaps_label}" }
+                    ul { class: "detail-list",
+                        for gap in modifier_gaps.iter() {
+                            li { "{gap}" }
+                        }
                     }
                 }
             }

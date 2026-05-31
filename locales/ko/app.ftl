@@ -15,6 +15,7 @@ sync-dashboard-subtitle = 최신 캡처 및 버프 상태
 combat-projection = 전투 예측
 ready-ships = 준비된 함선
 readiness-gaps = 준비도 격차
+modifier-gaps = Modifier gaps
 no-combat-gaps = 사용 가능한 전투 예측 격차가 없습니다.
 target-search = 대상 검색
 search-by-in-game-name = 게임 내 이름으로 검색

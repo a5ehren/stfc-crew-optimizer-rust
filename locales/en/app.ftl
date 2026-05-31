@@ -15,6 +15,7 @@ sync-dashboard-subtitle = latest capture and buff state
 combat-projection = Combat Projection
 ready-ships = Ready Ships
 readiness-gaps = Readiness Gaps
+modifier-gaps = Modifier gaps
 no-combat-gaps = No combat projection gaps are available.
 target-search = Target Search
 search-by-in-game-name = Search by in-game name

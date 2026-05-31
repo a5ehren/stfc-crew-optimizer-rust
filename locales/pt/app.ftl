@@ -15,6 +15,7 @@ sync-dashboard-subtitle = captura mais recente e estado dos bônus
 combat-projection = Projeção de combate
 ready-ships = Naves prontas
 readiness-gaps = Lacunas de prontidão
+modifier-gaps = Modifier gaps
 no-combat-gaps = Nenhuma lacuna de projeção de combate está disponível.
 target-search = Busca de alvos
 search-by-in-game-name = Buscar por nome no jogo

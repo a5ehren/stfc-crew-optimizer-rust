@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use stfc_crew_optimizer_rust::core::static_catalog::{CatalogEffect, StaticCatalog};
 
 #[test]
@@ -56,8 +58,134 @@ fn embedded_catalog_includes_hostile_loot_officer_bonuses() {
         .officer_by_id("1409510538")
         .expect("S 31 Rachel Garrett is in the embedded officer catalog");
 
-    assert_eq!(rachel.display_name, "S 31 Rachel Garrett");
+    assert_eq!(rachel.display_name, "Rachel Garrett");
     assert!(rachel.loot_bonus > 0.0);
+}
+
+#[test]
+fn embedded_catalog_uses_english_server_ship_names_for_hostiles() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let xindi_aquatic = catalog
+        .targets
+        .iter()
+        .find(|target| target.id == "target-hull-1764707521")
+        .expect("level 40 Xindi-Aquatic hostile target exists");
+    let enhanced_xindi_aquatic = catalog
+        .targets
+        .iter()
+        .find(|target| target.id == "target-hull-512530373")
+        .expect("level 40 enhanced Xindi-Aquatic hostile target exists");
+
+    assert_eq!(xindi_aquatic.loca_id.as_deref(), Some("63050"));
+    assert_eq!(xindi_aquatic.family_name, "Xindi-Aquatic Cruiser");
+    assert_eq!(xindi_aquatic.display_name, "Xindi-Aquatic Cruiser 40");
+    assert_eq!(
+        enhanced_xindi_aquatic.family_name,
+        "Xindi-Aquatic Enhanced Cruiser"
+    );
+    assert_eq!(
+        enhanced_xindi_aquatic.display_name,
+        "Xindi-Aquatic Enhanced Cruiser 40"
+    );
+}
+
+#[test]
+fn embedded_catalog_marks_nx01_as_xindi_hostile_counter() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let nx01 = catalog
+        .ships
+        .iter()
+        .find(|ship| ship.display_name == "ENTERPRISE NX-01")
+        .expect("NX-01 ship exists");
+    let xindi_aquatic = catalog
+        .targets
+        .iter()
+        .find(|target| target.id == "target-hull-1764707521")
+        .expect("level 40 Xindi-Aquatic hostile target exists");
+    let xindi_armada = catalog
+        .targets
+        .iter()
+        .find(|target| target.family_name == "Xindi Final Weapon")
+        .expect("Xindi armada target exists");
+
+    assert_eq!(nx01.id, "2289346504");
+    assert_eq!(xindi_aquatic.target_class, "hostile");
+    assert_eq!(
+        xindi_aquatic.specialty_ship_id.as_deref(),
+        Some(nx01.id.as_str())
+    );
+    assert!(nx01
+        .specialty_target_ids
+        .iter()
+        .any(|target_id| target_id == &xindi_aquatic.id));
+    assert_eq!(xindi_armada.target_class, "armada");
+    assert!(xindi_armada.specialty_ship_id.is_none());
+}
+
+#[test]
+fn embedded_catalog_mirrors_specialty_counter_links() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+    let ship_ids = catalog
+        .ships
+        .iter()
+        .map(|ship| ship.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let target_ids = catalog
+        .targets
+        .iter()
+        .map(|target| target.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let mut target_side_links = 0;
+    let mut ship_side_links = 0;
+
+    for target in &catalog.targets {
+        if let Some(ship_id) = target.specialty_ship_id.as_deref() {
+            target_side_links += 1;
+            assert!(
+                ship_ids.contains(ship_id),
+                "{ship_id} is not a generated ship"
+            );
+            let ship = catalog
+                .ships
+                .iter()
+                .find(|ship| ship.id == ship_id)
+                .expect("counter ship exists");
+            assert!(
+                ship.specialty_target_ids
+                    .iter()
+                    .any(|target_id| target_id == &target.id),
+                "{} is not mirrored on {}",
+                target.id,
+                ship.id
+            );
+        }
+    }
+
+    for ship in &catalog.ships {
+        for target_id in &ship.specialty_target_ids {
+            ship_side_links += 1;
+            assert!(
+                target_ids.contains(target_id.as_str()),
+                "{target_id} is not a generated target"
+            );
+            let target = catalog
+                .targets
+                .iter()
+                .find(|target| target.id == *target_id)
+                .expect("specialty target exists");
+            assert!(
+                target.specialty_ship_id.as_deref().is_none()
+                    || target.specialty_ship_id.as_deref() == Some(ship.id.as_str()),
+                "{} points at a different counter ship",
+                target.id
+            );
+        }
+    }
+
+    assert!(target_side_links > 0);
+    assert!(ship_side_links > 0);
 }
 
 #[test]

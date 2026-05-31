@@ -224,6 +224,7 @@ fn empty_catalog() -> StaticCatalog {
         targets: Vec::new(),
         ships: Vec::new(),
         officers: Vec::new(),
+        non_crew_officer_ids: Vec::new(),
     }
 }
 

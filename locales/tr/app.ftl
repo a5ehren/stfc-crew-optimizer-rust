@@ -15,6 +15,7 @@ sync-dashboard-subtitle = son yakalama ve güçlendirme durumu
 combat-projection = Savaş projeksiyonu
 ready-ships = Hazır gemiler
 readiness-gaps = Hazırlık açıkları
+modifier-gaps = Modifier gaps
 no-combat-gaps = Savaş projeksiyonu açığı yok.
 target-search = Hedef arama
 search-by-in-game-name = Oyun içi ada göre ara

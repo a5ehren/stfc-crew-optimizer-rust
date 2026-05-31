@@ -15,6 +15,7 @@ sync-dashboard-subtitle = последний захват и состояние 
 combat-projection = Прогноз боя
 ready-ships = Готовые корабли
 readiness-gaps = Пробелы готовности
+modifier-gaps = Modifier gaps
 no-combat-gaps = Нет доступных пробелов прогноза боя.
 target-search = Поиск целей
 search-by-in-game-name = Поиск по имени в игре

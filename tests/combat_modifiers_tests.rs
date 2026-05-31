@@ -1,7 +1,11 @@
+use std::collections::BTreeMap;
+
 use stfc_crew_optimizer_rust::core::combat_modifiers::{
     aggregate_supported_modifiers, ModifierTotals,
 };
-use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
+use stfc_crew_optimizer_rust::core::combat_static_catalog::{
+    CombatModifierEffect, CombatStaticCatalog,
+};
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::sync_payload::parse_sync_body;
 
@@ -43,6 +47,7 @@ fn aggregates_supported_research_module_buff_and_forbidden_tech_modifiers() {
             shield_hp: 0.0,
             crit_chance: 0.0,
             crit_modifier: 0.0,
+            ..ModifierTotals::default()
         }
     );
 }
@@ -61,6 +66,44 @@ fn records_gap_for_unsupported_modifier_code() {
 
     assert_eq!(result.gaps[0].code, "unsupported_modifier_code");
     assert_eq!(result.gaps[0].subject, "999999");
+}
+
+#[test]
+fn ignores_known_non_combat_modifier_codes() {
+    let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[
+              {"type":"research","rid":"research-warp-range","level":1},
+              {"type":"research","rid":"research-mining-rate","level":1},
+              {"type":"research","rid":"research-cost","level":1}
+            ]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals, ModifierTotals::default());
+}
+
+#[test]
+fn ignores_known_static_sources_without_combat_effects() {
+    let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(br#"[{"type":"research","rid":"research-effectless","level":1}]"#)
+            .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals, ModifierTotals::default());
 }
 
 #[test]
@@ -91,6 +134,169 @@ fn records_gap_for_live_modifier_source_without_rank_field() {
 
     assert_eq!(result.gaps[0].code, "missing_modifier_rank");
     assert_eq!(result.gaps[0].subject, "research-1");
+}
+
+#[test]
+fn forbidden_tech_uses_level_for_ranked_values() {
+    let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(br#"[{"type":"ft","fid":"ft-level-ranked","tier":1,"level":2}]"#).unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals.armor_piercing, 0.4);
+}
+
+#[test]
+fn ignores_zero_rank_modifier_sources() {
+    let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[
+              {"type":"research","rid":"research-missing","level":0},
+              {"type":"module","bid":"module-missing","level":0},
+              {"type":"ft","fid":"ft-missing","tier":0,"level":0}
+            ]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals, ModifierTotals::default());
+}
+
+#[test]
+fn treats_modules_without_static_buff_rows_as_effectless() {
+    let catalog = catalog_from_effects([]);
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(br#"[{"type":"module","bid":"module-without-buffs","level":20}]"#)
+            .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals, ModifierTotals::default());
+}
+
+#[test]
+fn applies_subtractive_and_extended_combat_modifiers() {
+    let catalog = catalog_from_effects([
+        ("damage-down", "2", "BUFFOPERATION_MULTIPLYSUB", 0.2),
+        ("crit-chance-down", "9", "BUFFOPERATION_SUB", 0.1),
+        ("crit-damage-down", "10", "BUFFOPERATION_SUB", 0.3),
+        ("reload-down", "5", "BUFFOPERATION_SUB", 1.0),
+        ("shield-repair", "16", "BUFFOPERATION_MULTIPLYBASEADD", 3.0),
+        ("hull-repair", "225", "BUFFOPERATION_MULTIPLYADD", 0.5),
+        ("isolytic-damage", "707", "BUFFOPERATION_ADD", 0.15),
+        ("isolytic-defense", "808", "BUFFOPERATION_ADD", 0.25),
+        ("apex-barrier", "67001", "BUFFOPERATION_ADD", 1500.0),
+    ]);
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[
+              {"type":"research","rid":"damage-down","level":1},
+              {"type":"research","rid":"crit-chance-down","level":1},
+              {"type":"research","rid":"crit-damage-down","level":1},
+              {"type":"research","rid":"reload-down","level":1},
+              {"type":"research","rid":"shield-repair","level":1},
+              {"type":"research","rid":"hull-repair","level":1},
+              {"type":"research","rid":"isolytic-damage","level":1},
+              {"type":"research","rid":"isolytic-defense","level":1},
+              {"type":"research","rid":"apex-barrier","level":1}
+            ]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals.all_damage, -0.2);
+    assert_eq!(result.totals.crit_chance, -0.1);
+    assert_eq!(result.totals.crit_modifier, -0.3);
+    assert_eq!(result.totals.all_reload_speed, -1.0);
+    assert_eq!(result.totals.shield_repair, 3.0);
+    assert_eq!(result.totals.hull_repair, 0.5);
+    assert_eq!(result.totals.isolytic_damage, 0.15);
+    assert_eq!(result.totals.isolytic_defense, 0.25);
+    assert_eq!(result.totals.apex_barrier, 1500.0);
+}
+
+#[test]
+fn ignores_projection_irrelevant_modifier_codes_seen_in_live_static_data() {
+    let ignored_codes = [
+        "23", "24", "25", "29", "37", "38", "39", "55", "56", "57", "58", "59", "62", "63", "64",
+        "66", "67", "83", "84", "85", "86", "87", "105", "106", "107", "108", "109", "110", "111",
+        "112", "116", "117", "119", "131", "135", "136", "137", "138", "145", "146", "147", "148",
+        "149", "151", "153", "154", "170", "171", "172", "173", "174", "175", "176", "177", "178",
+        "206", "207", "209", "210", "211", "212", "213", "222", "224", "226", "228", "242", "243",
+        "245", "251", "65003", "67002", "67003", "72004", "73003", "74003", "75003", "76001",
+        "77001", "77002", "78002", "78010", "78015", "79002", "79003", "79004", "79006", "80004",
+        "690010",
+    ];
+    let catalog = catalog_from_effects(ignored_codes.map(|code| {
+        (
+            Box::leak(format!("ignored-{code}").into_boxed_str()) as &str,
+            code,
+            "BUFFOPERATION_ADD",
+            1.0,
+        )
+    }));
+    let rows = ignored_codes
+        .iter()
+        .map(|code| format!(r#"{{"type":"research","rid":"ignored-{code}","level":1}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(format!("[{rows}]").as_bytes()).unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals, ModifierTotals::default());
+}
+
+fn catalog_from_effects(
+    effects: impl IntoIterator<Item = (&'static str, &'static str, &'static str, f64)>,
+) -> CombatStaticCatalog {
+    let mut modifier_effects = BTreeMap::new();
+    for (source_id, modifier_code, op, value) in effects {
+        modifier_effects.insert(
+            source_id.to_string(),
+            vec![CombatModifierEffect {
+                source_id: source_id.to_string(),
+                source_name: source_id.to_string(),
+                modifier_code: modifier_code.to_string(),
+                modifier_label: format!("Modifier {modifier_code}"),
+                op: op.to_string(),
+                values: vec![value],
+                show_percentage: false,
+            }],
+        );
+    }
+    CombatStaticCatalog {
+        build_label: "test".to_string(),
+        hulls: BTreeMap::new(),
+        components: BTreeMap::new(),
+        ship_tier_modifiers: BTreeMap::new(),
+        modifier_effects,
+    }
 }
 
 const FIXTURE_CATALOG: &str = r#"{
@@ -131,6 +337,14 @@ const FIXTURE_CATALOG: &str = r#"{
       "op":"BUFFOPERATION_MULTIPLYADD",
       "values":[0.20]
     }],
+    "ft-level-ranked": [{
+      "source_id":"ft-level-ranked",
+      "source_name":"Level Ranked Forbidden Tech",
+      "modifier_code":"7",
+      "modifier_label":"Armor piercing",
+      "op":"BUFFOPERATION_MULTIPLYADD",
+      "values":[0.20,0.40]
+    }],
     "research-unsupported": [{
       "source_id":"research-unsupported",
       "source_name":"Unsupported",
@@ -138,6 +352,32 @@ const FIXTURE_CATALOG: &str = r#"{
       "modifier_label":"Unsupported",
       "op":"BUFFOPERATION_ADD",
       "values":[1.0]
+    }],
+    "research-warp-range": [{
+      "source_id":"research-warp-range",
+      "source_name":"Warp Range",
+      "modifier_code":"64",
+      "modifier_label":"Warp distance",
+      "op":"BUFFOPERATION_ADD",
+      "values":[1.0]
+    }],
+    "research-mining-rate": [{
+      "source_id":"research-mining-rate",
+      "source_name":"Mining Rate",
+      "modifier_code":"105",
+      "modifier_label":"Mining rate",
+      "op":"BUFFOPERATION_MULTIPLYADD",
+      "values":[0.1]
+    }],
+    "research-cost": [{
+      "source_id":"research-cost",
+      "source_name":"Research Cost",
+      "modifier_code":"111",
+      "modifier_label":"Research cost",
+      "op":"BUFFOPERATION_MULTIPLYADD",
+      "values":[0.1]
     }]
+    ,
+    "research-effectless": []
   }
 }"#;

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,8 @@ struct CompactCatalog {
     targets: Vec<TargetSpec>,
     ships: Vec<ShipSpec>,
     officers: Vec<OfficerSpec>,
+    #[serde(default)]
+    non_crew_officer_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,6 +44,8 @@ struct OptimizerCatalogOverlay {
     ships: Vec<ShipSpec>,
     #[serde(default)]
     officers: Vec<OfficerSpec>,
+    #[serde(default)]
+    non_crew_officer_ids: Vec<String>,
 }
 
 struct BuildArgs {
@@ -94,6 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         targets: Vec::new(),
         ships: Vec::new(),
         officers: Vec::new(),
+        non_crew_officer_ids: Vec::new(),
     };
     let mut stats = GenerationStats::default();
     let localization = load_localization_index(&args)?;
@@ -190,6 +195,12 @@ fn add_hostile_targets_from_decoded(
     let hull_specs = required_object(&hull_specs, "HullSpecs.json", "hullSpecs")?;
     let component_specs =
         required_object(&component_specs, "ComponentSpecs.json", "componentSpecs")?;
+    let ship_bonus_specs = read_optional_object(
+        &decoded_dir.join("ShipBonusBuffSpecs.json"),
+        "ShipBonusBuffSpecs.json",
+        "shipBonusSpecs",
+    )?;
+    let counter_index = specialty_counter_index(hull_specs, &ship_bonus_specs);
 
     let mut targets = hull_specs
         .values()
@@ -219,6 +230,7 @@ fn add_hostile_targets_from_decoded(
     if !ships.is_empty() {
         catalog.ships = ships;
     }
+    apply_specialty_counters(catalog, &counter_index);
     Ok(())
 }
 
@@ -241,26 +253,39 @@ fn add_officers_from_decoded(
         "officerAbilitySpecs",
     )?;
     let portrait_names = crew_portrait_display_names();
-    let mut officers = officer_specs
-        .values()
-        .filter_map(|officer| {
-            officer_from_spec(
-                officer,
-                &ability_specs,
-                &portrait_names,
-                localization,
-                stats,
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut officers = Vec::new();
+    let mut non_crew_officer_ids = Vec::new();
+    for officer in officer_specs.values() {
+        if is_non_crew_officer(officer) {
+            if let Some(id) = scalar_string(officer.get("id")) {
+                non_crew_officer_ids.push(id);
+            }
+            stats.skipped_officers += 1;
+            continue;
+        }
+        if let Some(officer) = officer_from_spec(
+            officer,
+            &ability_specs,
+            &portrait_names,
+            localization,
+            stats,
+        ) {
+            officers.push(officer);
+        }
+    }
     officers.sort_by(|a, b| {
         a.display_name
             .cmp(&b.display_name)
             .then_with(|| a.id.cmp(&b.id))
     });
+    non_crew_officer_ids.sort();
+    non_crew_officer_ids.dedup();
     stats.officers = officers.len();
     if !officers.is_empty() {
         catalog.officers = officers;
+    }
+    if !non_crew_officer_ids.is_empty() {
+        catalog.non_crew_officer_ids = non_crew_officer_ids;
     }
     Ok(())
 }
@@ -404,6 +429,9 @@ fn apply_optimizer_overlay(
     catalog.targets = overlay.targets;
     catalog.ships = overlay.ships;
     catalog.officers = overlay.officers;
+    if !overlay.non_crew_officer_ids.is_empty() {
+        catalog.non_crew_officer_ids = overlay.non_crew_officer_ids;
+    }
     Ok(())
 }
 
@@ -534,18 +562,163 @@ fn ship_from_hull(
     })
 }
 
+#[derive(Debug, Default)]
+struct SpecialtyCounterIndex {
+    target_ship_ids: BTreeMap<String, Vec<String>>,
+    ship_target_ids: BTreeMap<String, Vec<String>>,
+}
+
+fn specialty_counter_index(
+    hull_specs: &Map<String, Value>,
+    ship_bonus_specs: &Map<String, Value>,
+) -> SpecialtyCounterIndex {
+    let mut player_ship_ids = BTreeSet::new();
+    let mut ship_ids_by_faction: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+    for hull in hull_specs.values() {
+        let Some((ship_id, id_str)) = hull_id_and_id_str(hull) else {
+            continue;
+        };
+        if !id_str.starts_with("Hull_G") {
+            continue;
+        }
+
+        player_ship_ids.insert(ship_id.clone());
+        for bonus_id in hull_ship_bonus_ids(hull)
+            .into_iter()
+            .chain([ship_id.clone()])
+        {
+            let Some(bonus) = ship_bonus_specs.get(&bonus_id) else {
+                continue;
+            };
+            let Some(faction_id) = specialty_bonus_faction_id(bonus) else {
+                continue;
+            };
+            ship_ids_by_faction
+                .entry(faction_id)
+                .or_default()
+                .insert(ship_id.clone());
+        }
+    }
+
+    let mut target_ship_ids = BTreeMap::new();
+    let mut ship_target_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for hull in hull_specs.values() {
+        let Some((hull_id, id_str)) = hull_id_and_id_str(hull) else {
+            continue;
+        };
+        if !is_generated_target_hull(&id_str) {
+            continue;
+        }
+
+        let target_id = format!("target-hull-{hull_id}");
+        let mut ship_ids = BTreeSet::new();
+        if let Some(faction_id) = hull_faction_id(hull) {
+            if let Some(faction_ship_ids) = ship_ids_by_faction.get(&faction_id) {
+                ship_ids.extend(faction_ship_ids.iter().cloned());
+            }
+        }
+        ship_ids.extend(
+            fallback_counter_ship_ids(&id_str)
+                .into_iter()
+                .filter(|ship_id| player_ship_ids.contains(*ship_id))
+                .map(str::to_string),
+        );
+
+        if ship_ids.is_empty() {
+            continue;
+        }
+
+        let ship_ids = ship_ids.into_iter().collect::<Vec<_>>();
+        for ship_id in &ship_ids {
+            ship_target_ids
+                .entry(ship_id.clone())
+                .or_default()
+                .insert(target_id.clone());
+        }
+        target_ship_ids.insert(target_id, ship_ids);
+    }
+
+    SpecialtyCounterIndex {
+        target_ship_ids,
+        ship_target_ids: ship_target_ids
+            .into_iter()
+            .map(|(ship_id, target_ids)| (ship_id, target_ids.into_iter().collect()))
+            .collect(),
+    }
+}
+
+fn apply_specialty_counters(catalog: &mut CompactCatalog, counter_index: &SpecialtyCounterIndex) {
+    for target in &mut catalog.targets {
+        let Some(ship_ids) = counter_index.target_ship_ids.get(&target.id) else {
+            continue;
+        };
+        if ship_ids.len() == 1 {
+            target.specialty_ship_id = ship_ids.first().cloned();
+        }
+    }
+
+    for ship in &mut catalog.ships {
+        if let Some(target_ids) = counter_index.ship_target_ids.get(&ship.id) {
+            ship.specialty_target_ids = target_ids.clone();
+        }
+    }
+}
+
+fn hull_id_and_id_str(hull: &Value) -> Option<(String, String)> {
+    let id = scalar_string(hull.get("id")).or_else(|| scalar_string(hull.get("idStr")))?;
+    let id_str = hull
+        .get("idStr")
+        .and_then(Value::as_str)
+        .or_else(|| hull.get("name").and_then(Value::as_str))
+        .unwrap_or(&id)
+        .to_string();
+    Some((id, id_str))
+}
+
+fn is_generated_target_hull(id_str: &str) -> bool {
+    matches!(parse_hull_level(id_str), Some(level) if level > 0) && id_str.starts_with("Hull_L")
+}
+
+fn hull_ship_bonus_ids(hull: &Value) -> Vec<String> {
+    hull.get("shipBonuses")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| scalar_string(Some(value)))
+        .collect()
+}
+
+fn specialty_bonus_faction_id(bonus: &Value) -> Option<String> {
+    bonus
+        .pointer("/attributes/factionId")
+        .and_then(|value| scalar_string(Some(value)))
+        .filter(|faction_id| valid_specialty_faction_id(faction_id))
+}
+
+fn hull_faction_id(hull: &Value) -> Option<String> {
+    scalar_string(hull.get("factionId")).filter(|faction_id| valid_specialty_faction_id(faction_id))
+}
+
+fn valid_specialty_faction_id(faction_id: &str) -> bool {
+    !faction_id.trim().is_empty() && faction_id != "-1"
+}
+
+fn fallback_counter_ship_ids(id_str: &str) -> Vec<&'static str> {
+    if id_str.contains("_Xindi_Aquatic") || id_str.contains("_XA_") {
+        vec!["2289346504"]
+    } else {
+        Vec::new()
+    }
+}
+
 fn officer_from_spec(
     officer: &Value,
     ability_specs: &Map<String, Value>,
     portrait_names: &BTreeMap<String, String>,
     localization: &CatalogLocalization,
-    stats: &mut GenerationStats,
+    _stats: &mut GenerationStats,
 ) -> Option<OfficerSpec> {
-    if officer.get("officerType").and_then(Value::as_str) == Some("OFFICERTYPE_COMMANDER") {
-        stats.skipped_officers += 1;
-        return None;
-    }
-
     let id = scalar_string(officer.get("id"))?;
     let portrait_art_id = officer
         .pointer("/idRefs/artId")
@@ -593,6 +766,10 @@ fn officer_from_spec(
         portrait_asset_name: None,
         portrait_identifier: None,
     })
+}
+
+fn is_non_crew_officer(officer: &Value) -> bool {
+    officer.get("officerType").and_then(Value::as_str) == Some("OFFICERTYPE_COMMANDER")
 }
 
 #[derive(Debug, Clone, Copy, Default)]

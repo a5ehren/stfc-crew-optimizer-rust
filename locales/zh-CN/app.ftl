@@ -15,6 +15,7 @@ sync-dashboard-subtitle = 最新捕获和增益状态
 combat-projection = 战斗预测
 ready-ships = 就绪舰船
 readiness-gaps = 就绪缺口
+modifier-gaps = Modifier gaps
 no-combat-gaps = 没有可用的战斗预测缺口。
 target-search = 目标搜索
 search-by-in-game-name = 按游戏内名称搜索

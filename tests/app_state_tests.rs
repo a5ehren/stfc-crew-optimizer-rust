@@ -55,6 +55,45 @@ fn failed_save_does_not_update_in_memory_snapshot() {
     assert!(dashboard.last_error.is_some());
 }
 
+#[test]
+fn loads_existing_snapshot_on_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    save_research_snapshot(&path, 42, 7);
+
+    let app = AppHandle::load(path, empty_catalog(), "http://127.0.0.1:0".to_string());
+
+    let dashboard = app.dashboard();
+    assert_eq!(dashboard.counts, vec![("research".to_string(), 1)]);
+    assert!(dashboard.last_error.is_none());
+}
+
+#[test]
+fn reloads_snapshot_from_disk_and_advances_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    save_research_snapshot(&path, 42, 1);
+    let app = AppHandle::load(
+        path.clone(),
+        empty_catalog(),
+        "http://127.0.0.1:0".to_string(),
+    );
+    let initial_revision = app.snapshot_revision();
+
+    let batch = parse_sync_body(br#"[{"type":"module","bid":59,"level":1}]"#).unwrap();
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(&batch, None);
+    save_snapshot(&path, &snapshot).expect("replacement snapshot saves");
+
+    assert_eq!(app.dashboard().counts, vec![("research".to_string(), 1)]);
+
+    app.reload_snapshot_from_disk()
+        .expect("reload from replacement snapshot succeeds");
+
+    assert_eq!(app.dashboard().counts, vec![("module".to_string(), 1)]);
+    assert!(app.snapshot_revision() > initial_revision);
+}
+
 #[tokio::test]
 async fn async_apply_batch_persists_without_blocking_receiver_task() {
     let dir = tempfile::tempdir().unwrap();
@@ -73,6 +112,21 @@ async fn async_apply_batch_persists_without_blocking_receiver_task() {
     let loaded = stfc_crew_optimizer_rust::core::snapshot_store::load_snapshot(&path)
         .expect("snapshot persisted");
     assert_eq!(loaded.rows("research")[0]["level"], 2);
+    assert_eq!(app.dashboard().counts, vec![("research".to_string(), 1)]);
+}
+
+#[tokio::test]
+async fn apply_batch_notifies_revision_subscribers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    let app = AppHandle::load(path, empty_catalog(), "http://127.0.0.1:0".to_string());
+    let mut revisions = app.subscribe_revision();
+    let batch = parse_sync_body(br#"[{"type":"research","rid":42,"level":2}]"#).unwrap();
+
+    app.apply_batch(&batch, None).expect("sync batch applies");
+    revisions.changed().await.expect("revision notification");
+
+    assert_eq!(*revisions.borrow(), app.snapshot_revision());
     assert_eq!(app.dashboard().counts, vec![("research".to_string(), 1)]);
 }
 
@@ -148,8 +202,46 @@ fn dashboard_includes_live_modifier_readiness_gaps() {
     let model = app.dashboard();
 
     assert_eq!(model.combat_ready_ship_count, 0);
-    assert_eq!(model.combat_gap_count, 1);
-    assert!(model.combat_gaps[0].contains("missing_static_modifier_effects"));
+    assert_eq!(model.combat_gap_count, 0);
+    assert_eq!(model.modifier_gap_count, 1);
+    assert!(model.modifier_gaps[0].contains("missing_static_modifier_effects"));
+}
+
+#[test]
+fn dashboard_ship_readiness_is_not_blocked_by_modifier_gaps() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = AppHandle::load(
+        dir.path().join("snapshot.json"),
+        empty_catalog(),
+        "http://127.0.0.1:0/sync".to_string(),
+    );
+    let batch = parse_sync_body(
+        br#"[
+            {"type":"ship","psid":"player-ship-1","hull_id":"2529591723","tier":1,"level":1,"components":[]},
+            {"type":"research","rid":"research-not-in-combat-catalog","level":1}
+        ]"#,
+    )
+    .unwrap();
+    app.apply_batch(&batch, None).expect("snapshot saves");
+
+    let model = app.dashboard();
+
+    assert_eq!(model.combat_ready_ship_count, 1);
+    assert_eq!(model.combat_gap_count, 0);
+    assert_eq!(model.modifier_gap_count, 1);
+}
+
+fn save_research_snapshot(path: &std::path::Path, rid: u64, level: u64) {
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("research".to_string())
+        .or_default()
+        .insert(
+            rid.to_string(),
+            json!({"type":"research","rid":rid,"level":level}),
+        );
+    save_snapshot(path, &snapshot).expect("snapshot saved");
 }
 
 fn empty_catalog() -> StaticCatalog {
@@ -163,6 +255,7 @@ fn empty_catalog() -> StaticCatalog {
         targets: Vec::new(),
         ships: Vec::new(),
         officers: Vec::new(),
+        non_crew_officer_ids: Vec::new(),
     }
 }
 

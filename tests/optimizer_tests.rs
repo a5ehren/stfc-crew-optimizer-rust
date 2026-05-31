@@ -58,6 +58,28 @@ fn player_profile_resolves_numeric_sync_hull_ids_through_catalog_aliases() {
 }
 
 #[test]
+fn player_profile_ignores_known_non_crew_officer_rows() {
+    let mut fixture = serde_json::from_str::<Value>(FIXTURE).expect("fixture json parses");
+    fixture["non_crew_officer_ids"] = json!(["commander-1"]);
+    let catalog_json = serde_json::to_string(&fixture).expect("fixture serializes");
+    let catalog = StaticCatalog::from_json(&catalog_json).expect("catalog parses");
+    let mut snapshot = snapshot_with_owned_fleet();
+    snapshot
+        .by_type
+        .entry("officer".to_string())
+        .or_default()
+        .insert(
+            "commander-1".to_string(),
+            json!({"type":"officer","oid":"commander-1","rank":14,"level":70}),
+        );
+
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+
+    assert_eq!(profile.owned_officers.len(), 4);
+    assert!(profile.missing_inputs.is_empty());
+}
+
+#[test]
 fn optimizer_scores_reward_objectives_per_hull_spent_and_returns_top_three() {
     let catalog = StaticCatalog::from_json(FIXTURE).expect("catalog parses");
     let profile = PlayerProfile::from_snapshot(&snapshot_with_owned_fleet(), &catalog);
@@ -134,6 +156,30 @@ fn optimizer_uses_ship_side_specialty_mapping_when_target_has_no_counter_field()
         .iter()
         .all(|result| result.ship.spec.display_name == "Botany Bay"));
     assert!(report.warnings.is_empty());
+}
+
+#[test]
+fn embedded_catalog_optimizer_uses_nx01_for_xindi_aquatic_counter() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+    let snapshot = snapshot_with_nx01_and_embedded_officers(&catalog);
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+
+    let report = optimize(
+        &catalog,
+        &profile,
+        OptimizationRequest::new("target-hull-1764707521", Objective::StandardLoot),
+    );
+
+    assert!(profile
+        .owned_ships
+        .iter()
+        .any(|ship| ship.spec.id == "2289346504"));
+    assert!(report.missing_inputs.is_empty());
+    assert!(!report.results.is_empty());
+    assert!(report
+        .results
+        .iter()
+        .all(|result| result.ship.spec.id == "2289346504"));
 }
 
 #[test]
@@ -258,6 +304,58 @@ fn snapshot_without_counter_ship() -> RawSnapshot {
         .get_mut("ship")
         .expect("ships exist")
         .remove("player-botany-bay");
+    snapshot
+}
+
+fn snapshot_with_nx01_and_embedded_officers(catalog: &StaticCatalog) -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    snapshot.version = 1;
+    snapshot.by_type.insert(
+        "ship".to_string(),
+        [
+            (
+                "player-nx01".to_string(),
+                json!({
+                    "type": "ship",
+                    "psid": "player-nx01",
+                    "hull_id": "2289346504",
+                    "level": 25,
+                    "tier": 5
+                }),
+            ),
+            (
+                "player-other".to_string(),
+                json!({
+                    "type": "ship",
+                    "psid": "player-other",
+                    "hull_id": 644714972,
+                    "level": 41,
+                    "tier": 9
+                }),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    snapshot.by_type.insert(
+        "officer".to_string(),
+        catalog
+            .officers
+            .iter()
+            .take(4)
+            .map(|officer| {
+                (
+                    officer.id.clone(),
+                    json!({
+                        "type": "officer",
+                        "oid": officer.id,
+                        "rank": 3,
+                        "level": 20
+                    }),
+                )
+            })
+            .collect(),
+    );
     snapshot
 }
 

@@ -15,6 +15,7 @@ sync-dashboard-subtitle = letzte Erfassung und Buff-Status
 combat-projection = Kampfprojektion
 ready-ships = Bereite Schiffe
 readiness-gaps = Bereitschaftslücken
+modifier-gaps = Modifier gaps
 no-combat-gaps = Keine Kampfprojektionslücken verfügbar.
 target-search = Zielsuche
 search-by-in-game-name = Nach In-Game-Namen suchen

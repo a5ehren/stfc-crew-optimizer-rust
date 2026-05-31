@@ -15,6 +15,11 @@ fn generator_parses_decoded_static_shapes() {
               "type": "HULLTYPE_BATTLESHIP",
               "componentDefaults": ["armor-1", "-1", "shield-1", "engine-1", "weapon-1"],
               "idRefs": { "locaId": "hull-name" }
+            },
+            "hull-2": {
+              "id": "hull-2",
+              "idStr": "Hull_G4_Destroyer_None_Defiant",
+              "componentDefaults": ["armor-1", "shield-1", "engine-1", "weapon-1"]
             }
           }
         }"#,
@@ -107,6 +112,65 @@ fn generator_parses_decoded_static_shapes() {
         }"#,
     )
     .expect("write ship bonus specs");
+    std::fs::write(
+        decoded_dir.join("ResearchSpecs.json"),
+        r#"{
+          "researchProjects": {
+            "research-effectless": {
+              "id": "research-effectless",
+              "idRefs": {"locaId": "effectless-name"}
+            }
+          },
+          "researchEffects": {}
+        }"#,
+    )
+    .expect("write research specs");
+    std::fs::write(
+        decoded_dir.join("StarbaseBuffs.json"),
+        r#"{
+          "starbaseBuffsSpecs": {
+            "module-buff-1": {
+              "buffId": "module-buff-1",
+              "attributes": { "moduleId": "module-1" },
+              "modifierCode": "61",
+              "op": "BUFFOPERATION_ADD",
+              "rankedBuffValues": ["15", "30"],
+              "idRefs": { "locaId": "module-name" }
+            }
+          }
+        }"#,
+    )
+    .expect("write starbase buffs");
+    std::fs::write(
+        decoded_dir.join("ForbiddenTechSpecs.json"),
+        r#"{
+          "forbiddenTechSpecs": [
+            {
+              "id": "ft-1",
+              "idRefs": { "locaId": "forbidden-tech-name" },
+              "tiers": [
+                { "tier": 1, "buffEffectsIds": ["ft-buff-1"] }
+              ]
+            }
+          ]
+        }"#,
+    )
+    .expect("write forbidden tech specs");
+    std::fs::write(
+        decoded_dir.join("ForbiddenTechBuffs.json"),
+        r#"{
+          "forbiddenTechBuffsSpecs": {
+            "ft-buff-1": {
+              "buffId": "ft-buff-1",
+              "modifierCode": "7",
+              "op": "BUFFOPERATION_MULTIPLYADD",
+              "rankedBuffValues": ["0.2"],
+              "idRefs": { "locaId": "forbidden-tech-buff-name" }
+            }
+          }
+        }"#,
+    )
+    .expect("write forbidden tech buffs");
 
     let out_path = temp.path().join("combat.compact.json");
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_build_combat_static_catalog"))
@@ -123,6 +187,7 @@ fn generator_parses_decoded_static_shapes() {
         catalog.hulls["hull-1"].default_component_ids,
         ["armor-1", "shield-1", "engine-1", "weapon-1"]
     );
+    assert_eq!(catalog.hulls["hull-2"].hull_type, HullType::Destroyer);
     assert_eq!(catalog.components["armor-1"].stats.hull_hp, 1000.0);
     assert_eq!(catalog.components["armor-1"].stats.armor_plating, 200.0);
     assert_eq!(catalog.components["shield-1"].stats.shield_hp, 500.0);
@@ -164,6 +229,15 @@ fn generator_parses_decoded_static_shapes() {
     let effects = &catalog.modifier_effects["bonus-1"];
     assert_eq!(effects[0].modifier_code, "61");
     assert_eq!(effects[0].values, [5.0, 10.0]);
+    let module_effects = &catalog.modifier_effects["module-1"];
+    assert_eq!(module_effects[0].source_id, "module-1");
+    assert_eq!(module_effects[0].modifier_code, "61");
+    assert_eq!(module_effects[0].values, [15.0, 30.0]);
+    let forbidden_tech_effects = &catalog.modifier_effects["ft-1"];
+    assert_eq!(forbidden_tech_effects[0].source_id, "ft-1");
+    assert_eq!(forbidden_tech_effects[0].modifier_code, "7");
+    assert_eq!(forbidden_tech_effects[0].values, [0.2]);
+    assert!(catalog.modifier_effects["research-effectless"].is_empty());
 }
 
 #[test]

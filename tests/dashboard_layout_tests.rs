@@ -51,6 +51,13 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     ));
     assert!(dashboard.contains("let translator = Translator::new(language());"));
     assert!(dashboard.contains("let localization_resource = use_resource"));
+    assert!(dashboard.contains("let _dashboard_refresh = use_resource"));
+    assert!(dashboard.contains("let mut revision_receiver = refresh_app.subscribe_revision();"));
+    assert!(dashboard.contains("revision_receiver.changed().await"));
+    assert!(dashboard.contains("refresh_model.set(refresh_app.dashboard());"));
+    assert!(dashboard.contains("reload_dashboard_from_disk(&app, &mut model)"));
+    assert!(dashboard.contains("fn reload_dashboard_from_disk("));
+    assert!(dashboard.contains("app.reload_snapshot_from_disk()"));
     assert!(dashboard.contains("StfcLocalizationClient::new"));
     assert!(dashboard.contains("GameText::new"));
     assert!(dashboard.contains("LanguageSelector { language }"));
