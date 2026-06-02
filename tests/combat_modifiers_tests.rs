@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use stfc_crew_optimizer_rust::core::combat_modifiers::{
-    aggregate_supported_modifiers, ModifierTotals,
+    aggregate_ranked_modifier_sources, aggregate_supported_modifiers, ModifierTotals,
+    RankedModifierSource,
 };
 use stfc_crew_optimizer_rust::core::combat_static_catalog::{
     CombatModifierEffect, CombatStaticCatalog,
@@ -152,6 +153,55 @@ fn forbidden_tech_uses_level_for_ranked_values() {
 }
 
 #[test]
+fn battle_active_buff_ranks_are_zero_based() {
+    let catalog = catalog_from_effects_with_values([(
+        "active-buff",
+        "2",
+        "BUFFOPERATION_MULTIPLYADD",
+        vec![1.0, 10.0, 100.0],
+    )]);
+    let result = aggregate_ranked_modifier_sources(
+        &[RankedModifierSource {
+            source_id: "active-buff".to_string(),
+            level: 2,
+            source_type: "battle_active_buff".to_string(),
+        }],
+        &catalog,
+    );
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals.all_damage, 100.0);
+}
+
+#[test]
+fn battle_active_buff_sources_are_deduplicated_by_id_and_rank() {
+    let catalog = catalog_from_effects_with_values([(
+        "active-buff",
+        "2",
+        "BUFFOPERATION_MULTIPLYADD",
+        vec![1.0, 10.0],
+    )]);
+    let result = aggregate_ranked_modifier_sources(
+        &[
+            RankedModifierSource {
+                source_id: "active-buff".to_string(),
+                level: 1,
+                source_type: "battle_active_buff".to_string(),
+            },
+            RankedModifierSource {
+                source_id: "active-buff".to_string(),
+                level: 1,
+                source_type: "battle_active_buff".to_string(),
+            },
+        ],
+        &catalog,
+    );
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals.all_damage, 10.0);
+}
+
+#[test]
 fn ignores_zero_rank_modifier_sources() {
     let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
     let mut snapshot = RawSnapshot::default();
@@ -198,6 +248,13 @@ fn applies_subtractive_and_extended_combat_modifiers() {
         ("reload-down", "5", "BUFFOPERATION_SUB", 1.0),
         ("shield-repair", "16", "BUFFOPERATION_MULTIPLYBASEADD", 3.0),
         ("hull-repair", "225", "BUFFOPERATION_MULTIPLYADD", 0.5),
+        ("shield-bypass", "223", "BUFFOPERATION_SUB", 1.0),
+        (
+            "wave-defense-damage",
+            "88",
+            "BUFFOPERATION_MULTIPLYADD",
+            2.2,
+        ),
         ("isolytic-damage", "707", "BUFFOPERATION_ADD", 0.15),
         ("isolytic-defense", "808", "BUFFOPERATION_ADD", 0.25),
         ("apex-barrier", "67001", "BUFFOPERATION_ADD", 1500.0),
@@ -212,6 +269,8 @@ fn applies_subtractive_and_extended_combat_modifiers() {
               {"type":"research","rid":"reload-down","level":1},
               {"type":"research","rid":"shield-repair","level":1},
               {"type":"research","rid":"hull-repair","level":1},
+              {"type":"research","rid":"shield-bypass","level":1},
+              {"type":"research","rid":"wave-defense-damage","level":1},
               {"type":"research","rid":"isolytic-damage","level":1},
               {"type":"research","rid":"isolytic-defense","level":1},
               {"type":"research","rid":"apex-barrier","level":1}
@@ -230,22 +289,54 @@ fn applies_subtractive_and_extended_combat_modifiers() {
     assert_eq!(result.totals.all_reload_speed, -1.0);
     assert_eq!(result.totals.shield_repair, 3.0);
     assert_eq!(result.totals.hull_repair, 0.5);
+    assert_eq!(result.totals.shield_bypass, 1.0);
+    assert_eq!(result.totals.wave_defense_damage, 2.2);
     assert_eq!(result.totals.isolytic_damage, 0.15);
     assert_eq!(result.totals.isolytic_defense, 0.25);
     assert_eq!(result.totals.apex_barrier, 1500.0);
 }
 
 #[test]
+fn applies_officer_stat_modifiers_for_combat_core_stat_thresholds() {
+    let catalog = catalog_from_effects([
+        ("officer-attack", "56", "BUFFOPERATION_MULTIPLYADD", 20.0),
+        ("officer-defense", "57", "BUFFOPERATION_MULTIPLYADD", 40.0),
+        ("officer-health", "58", "BUFFOPERATION_MULTIPLYADD", 65.0),
+        ("officer-all", "59", "BUFFOPERATION_MULTIPLYADD", 90.0),
+    ]);
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[
+              {"type":"research","rid":"officer-attack","level":1},
+              {"type":"research","rid":"officer-defense","level":1},
+              {"type":"research","rid":"officer-health","level":1},
+              {"type":"research","rid":"officer-all","level":1}
+            ]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    assert_eq!(result.totals.officer_attack, 20.0);
+    assert_eq!(result.totals.officer_defense, 40.0);
+    assert_eq!(result.totals.officer_health, 65.0);
+    assert_eq!(result.totals.officer_all, 90.0);
+}
+
+#[test]
 fn ignores_projection_irrelevant_modifier_codes_seen_in_live_static_data() {
     let ignored_codes = [
-        "23", "24", "25", "29", "37", "38", "39", "55", "56", "57", "58", "59", "62", "63", "64",
-        "66", "67", "83", "84", "85", "86", "87", "105", "106", "107", "108", "109", "110", "111",
-        "112", "116", "117", "119", "131", "135", "136", "137", "138", "145", "146", "147", "148",
-        "149", "151", "153", "154", "170", "171", "172", "173", "174", "175", "176", "177", "178",
-        "206", "207", "209", "210", "211", "212", "213", "222", "224", "226", "228", "242", "243",
-        "245", "251", "65003", "67002", "67003", "72004", "73003", "74003", "75003", "76001",
-        "77001", "77002", "78002", "78010", "78015", "79002", "79003", "79004", "79006", "80004",
-        "690010",
+        "23", "24", "25", "29", "37", "38", "39", "55", "62", "63", "64", "66", "67", "83", "84",
+        "85", "86", "87", "105", "106", "107", "108", "109", "110", "111", "112", "116", "117",
+        "119", "131", "135", "136", "137", "138", "145", "146", "147", "148", "149", "151", "153",
+        "154", "170", "171", "172", "173", "174", "175", "176", "177", "178", "206", "207", "209",
+        "210", "211", "212", "213", "222", "224", "226", "228", "242", "243", "245", "251",
+        "65003", "67002", "67003", "72004", "73003", "74003", "75003", "76001", "77001", "77002",
+        "78002", "78010", "78015", "79002", "79003", "79004", "79006", "80004", "690010",
     ];
     let catalog = catalog_from_effects(ignored_codes.map(|code| {
         (
@@ -275,8 +366,20 @@ fn ignores_projection_irrelevant_modifier_codes_seen_in_live_static_data() {
 fn catalog_from_effects(
     effects: impl IntoIterator<Item = (&'static str, &'static str, &'static str, f64)>,
 ) -> CombatStaticCatalog {
+    catalog_from_effects_with_values(
+        effects
+            .into_iter()
+            .map(|(source_id, modifier_code, op, value)| {
+                (source_id, modifier_code, op, vec![value])
+            }),
+    )
+}
+
+fn catalog_from_effects_with_values(
+    effects: impl IntoIterator<Item = (&'static str, &'static str, &'static str, Vec<f64>)>,
+) -> CombatStaticCatalog {
     let mut modifier_effects = BTreeMap::new();
-    for (source_id, modifier_code, op, value) in effects {
+    for (source_id, modifier_code, op, values) in effects {
         modifier_effects.insert(
             source_id.to_string(),
             vec![CombatModifierEffect {
@@ -285,7 +388,11 @@ fn catalog_from_effects(
                 modifier_code: modifier_code.to_string(),
                 modifier_label: format!("Modifier {modifier_code}"),
                 op: op.to_string(),
-                values: vec![value],
+                values,
+                target_code: None,
+                trigger_code: None,
+                condition_codes: Vec::new(),
+                attributes: BTreeMap::new(),
                 show_percentage: false,
             }],
         );
@@ -295,6 +402,7 @@ fn catalog_from_effects(
         hulls: BTreeMap::new(),
         components: BTreeMap::new(),
         ship_tier_modifiers: BTreeMap::new(),
+        client_ship_stat_lookup: BTreeMap::new(),
         modifier_effects,
     }
 }

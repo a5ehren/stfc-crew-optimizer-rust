@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -20,22 +22,37 @@ pub struct ModifierTotals {
     pub all_piercing: f64,
     pub all_defense: f64,
     pub shield_mitigation: f64,
+    pub shield_bypass: f64,
     pub hull_hp: f64,
     pub shield_hp: f64,
     pub crit_chance: f64,
     pub crit_modifier: f64,
     pub shield_repair: f64,
     pub hull_repair: f64,
+    pub officer_attack: f64,
+    pub officer_defense: f64,
+    pub officer_health: f64,
+    pub officer_all: f64,
+    pub wave_defense_damage: f64,
     pub shield_regen_time: f64,
     pub isolytic_damage: f64,
     pub isolytic_defense: f64,
     pub apex_barrier: f64,
+    pub hyperthermic_stabilizer: f64,
+    pub hyperthermic_decay: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModifierAggregation {
     pub totals: ModifierTotals,
     pub gaps: Vec<ProjectionGap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankedModifierSource {
+    pub source_id: String,
+    pub level: i64,
+    pub source_type: String,
 }
 
 pub fn aggregate_supported_modifiers(
@@ -82,13 +99,91 @@ pub fn aggregate_supported_modifiers(
     ModifierAggregation { totals, gaps }
 }
 
+pub fn aggregate_ranked_modifier_sources(
+    sources: &[RankedModifierSource],
+    catalog: &CombatStaticCatalog,
+) -> ModifierAggregation {
+    aggregate_ranked_modifier_sources_filtered(sources, catalog, |_| true)
+}
+
+pub(crate) fn aggregate_ranked_modifier_sources_filtered(
+    sources: &[RankedModifierSource],
+    catalog: &CombatStaticCatalog,
+    effect_filter: impl Fn(&CombatModifierEffect) -> bool,
+) -> ModifierAggregation {
+    let mut totals = ModifierTotals::default();
+    let mut gaps = Vec::new();
+
+    let mut seen_sources = BTreeSet::new();
+    for source in sources {
+        if source.level < 0 {
+            continue;
+        }
+        if !seen_sources.insert((
+            source.source_id.as_str(),
+            source.level,
+            source.source_type.as_str(),
+        )) {
+            continue;
+        }
+        let Some(effects) = catalog.modifier_effects.get(&source.source_id) else {
+            gaps.push(gap(
+                "missing_static_modifier_effects",
+                &source.source_id,
+                &source.source_type,
+            ));
+            continue;
+        };
+        for effect in effects {
+            if !effect_filter(effect) {
+                continue;
+            }
+            apply_effect_with_indexing(effect, source.level, true, &mut totals, &mut gaps);
+        }
+    }
+
+    ModifierAggregation { totals, gaps }
+}
+
+pub fn apply_leveled_modifier_effects<'a>(
+    effects: impl IntoIterator<Item = &'a CombatModifierEffect>,
+    level: i64,
+    totals: &mut ModifierTotals,
+) -> Vec<ProjectionGap> {
+    let mut gaps = Vec::new();
+    if level <= 0 {
+        return gaps;
+    }
+
+    for effect in effects {
+        apply_effect(effect, level, totals, &mut gaps);
+    }
+
+    gaps
+}
+
 fn apply_effect(
     effect: &CombatModifierEffect,
     level: i64,
     totals: &mut ModifierTotals,
     gaps: &mut Vec<ProjectionGap>,
 ) {
-    let Some(raw_value) = value_at_level(&effect.values, level) else {
+    apply_effect_with_indexing(effect, level, false, totals, gaps);
+}
+
+fn apply_effect_with_indexing(
+    effect: &CombatModifierEffect,
+    level: i64,
+    zero_based: bool,
+    totals: &mut ModifierTotals,
+    gaps: &mut Vec<ProjectionGap>,
+) {
+    let raw_value = if zero_based {
+        value_at_rank_index(&effect.values, level)
+    } else {
+        value_at_level(&effect.values, level)
+    };
+    let Some(raw_value) = raw_value else {
         gaps.push(gap(
             "level_outside_ranked_values",
             &effect.source_id,
@@ -110,7 +205,21 @@ fn apply_effect(
         return;
     };
 
-    match effect.modifier_code.as_str() {
+    if !add_modifier_total(totals, &effect.modifier_code, value) {
+        gaps.push(gap(
+            "unsupported_modifier_code",
+            &effect.modifier_code,
+            &effect.source_id,
+        ));
+    }
+}
+
+pub(crate) fn add_modifier_total(
+    totals: &mut ModifierTotals,
+    modifier_code: &str,
+    value: f64,
+) -> bool {
+    match modifier_code {
         "2" => totals.all_damage += value,
         "3" => totals.shot_count += value,
         "4" => totals.all_load_speed += value,
@@ -125,24 +234,29 @@ fn apply_effect(
         "-2" | "13" => totals.shield += value,
         "16" => totals.shield_repair += value,
         "17" | "225" => totals.hull_repair += value,
+        "56" => totals.officer_attack += value,
+        "57" => totals.officer_defense += value,
+        "58" => totals.officer_health += value,
+        "59" => totals.officer_all += value,
+        "223" => totals.shield_bypass += (-value).max(0.0),
         "60" => totals.shield_hp += value,
         "61" => totals.hull_hp += value,
         "73" => totals.all_defense += value,
         "74" => totals.all_piercing += value,
         "75" => totals.shield_regen_time += value,
         "76" => totals.shield_mitigation += value,
+        "88" => totals.wave_defense_damage += value,
+        "243" => totals.hyperthermic_stabilizer += value,
         "707" => totals.isolytic_damage += value,
         "808" => totals.isolytic_defense += value,
         "67001" => totals.apex_barrier += value,
-        _ => gaps.push(gap(
-            "unsupported_modifier_code",
-            &effect.modifier_code,
-            &effect.source_id,
-        )),
+        "82001" => totals.hyperthermic_decay += value,
+        _ => return false,
     }
+    true
 }
 
-fn signed_value_for_operation(op: &str, value: f64) -> Option<f64> {
+pub(crate) fn signed_value_for_operation(op: &str, value: f64) -> Option<f64> {
     match op {
         "BUFFOPERATION_ADD" | "BUFFOPERATION_MULTIPLYADD" | "BUFFOPERATION_MULTIPLYBASEADD" => {
             Some(value)
@@ -152,13 +266,55 @@ fn signed_value_for_operation(op: &str, value: f64) -> Option<f64> {
     }
 }
 
+pub(crate) fn set_modifier_total(
+    totals: &mut ModifierTotals,
+    modifier_code: &str,
+    value: f64,
+) -> bool {
+    match modifier_code {
+        "2" => totals.all_damage = value,
+        "3" => totals.shot_count = value,
+        "4" => totals.all_load_speed = value,
+        "5" => totals.all_reload_speed = value,
+        "6" => totals.accuracy = value,
+        "7" => totals.armor_piercing = value,
+        "8" => totals.shield_piercing = value,
+        "9" => totals.crit_chance = value,
+        "10" => totals.crit_modifier = value,
+        "11" => totals.dodge = value,
+        "-3" | "12" => totals.armor = value,
+        "-2" | "13" => totals.shield = value,
+        "16" => totals.shield_repair = value,
+        "17" | "225" => totals.hull_repair = value,
+        "56" => totals.officer_attack = value,
+        "57" => totals.officer_defense = value,
+        "58" => totals.officer_health = value,
+        "59" => totals.officer_all = value,
+        "223" => totals.shield_bypass = (-value).max(0.0),
+        "60" => totals.shield_hp = value,
+        "61" => totals.hull_hp = value,
+        "73" => totals.all_defense = value,
+        "74" => totals.all_piercing = value,
+        "75" => totals.shield_regen_time = value,
+        "76" => totals.shield_mitigation = value,
+        "88" => totals.wave_defense_damage = value,
+        "243" => totals.hyperthermic_stabilizer = value,
+        "707" => totals.isolytic_damage = value,
+        "808" => totals.isolytic_defense = value,
+        "67001" => totals.apex_barrier = value,
+        "82001" => totals.hyperthermic_decay = value,
+        _ => return false,
+    }
+    true
+}
+
 fn is_projection_irrelevant_modifier_code(modifier_code: &str) -> bool {
     let Ok(code) = modifier_code.parse::<i64>() else {
         return false;
     };
     matches!(
         code,
-        20..=59 // cargo, rewards, mining, repair time/cost, and officer-stat modifiers
+        20..=55 // cargo, rewards, mining, and repair time/cost modifiers
             | 62..=68 // movement/cargo utility
             | 83..=87 // server-only station/academy modifiers not present in the client enum
             | 100..=143 // economy, jobs, scans, forcefield, inventory, and armada size
@@ -167,7 +323,8 @@ fn is_projection_irrelevant_modifier_code(modifier_code: &str) -> bool {
             | 224 // armada unlock flag
             | 226..=228 // cutting-beam and forbidden-tech costs
             | 233 // simultaneous armada count
-            | 242..=245 // reward multipliers
+            | 242 // reward multipliers
+            | 244..=245 // reward multipliers
             | 251 // cutting-beam charge count
             | 65003 // current server-only reward/utility modifier
             | 67002..=67003 // jumping point cost and trellium rewards
@@ -191,6 +348,11 @@ fn is_projection_irrelevant_modifier_code(modifier_code: &str) -> bool {
 
 fn value_at_level(values: &[f64], level: i64) -> Option<f64> {
     let index = usize::try_from(level.checked_sub(1)?).ok()?;
+    values.get(index).copied()
+}
+
+fn value_at_rank_index(values: &[f64], rank: i64) -> Option<f64> {
+    let index = usize::try_from(rank).ok()?;
     values.get(index).copied()
 }
 

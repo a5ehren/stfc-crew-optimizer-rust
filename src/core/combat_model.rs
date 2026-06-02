@@ -123,7 +123,7 @@ pub fn weapon_expected_raw_damage_from_stats(
     }
 
     let shot_count_modifier = checked_round_to_i64(shot_count_modifier, "shot_count_modifier")?;
-    let effective_shots = shots.saturating_add(shot_count_modifier).max(0);
+    let effective_shots = shots.saturating_add(shot_count_modifier.max(0));
     let base_midpoint = (minimum_damage + maximum_damage) / 2.0;
     let damage_per_shot = base_midpoint / shots as f64;
     let crit_multiplier = 1.0 + crit_chance.max(0.0) * (crit_modifier - 1.0).max(0.0);

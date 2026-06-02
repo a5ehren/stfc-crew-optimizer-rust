@@ -10,6 +10,8 @@ struct CompactCombatCatalog {
     hulls: BTreeMap<String, CompactHull>,
     components: BTreeMap<String, CompactComponent>,
     ship_tier_modifiers: BTreeMap<String, BTreeMap<String, CompactBaseStats>>,
+    client_ship_stat_lookup: BTreeMap<String, BTreeMap<String, CompactBaseStats>>,
+    officer_core_stat_thresholds: BTreeMap<String, Vec<CompactCoreStatThreshold>>,
     modifier_effects: BTreeMap<String, Vec<CompactEffect>>,
 }
 
@@ -19,6 +21,24 @@ struct CompactHull {
     name: String,
     hull_type: String,
     default_component_ids: Vec<String>,
+    ship_bonus_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    core_stat_modifiers: Vec<CompactCoreStatModifier>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct CompactCoreStatThreshold {
+    threshold: f64,
+    bonus: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CompactCoreStatModifier {
+    stat: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    bonus: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    threshold: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,7 +84,7 @@ struct CompactWeapon {
     crit_modifier: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct CompactEffect {
     source_id: String,
     source_name: String,
@@ -72,6 +92,14 @@ struct CompactEffect {
     modifier_label: String,
     op: String,
     values: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trigger_code: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    condition_codes: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    attributes: BTreeMap<String, Value>,
     show_percentage: bool,
 }
 
@@ -95,20 +123,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         hulls: collect_hulls(&hull_specs, &mut stats),
         components: collect_components(&component_specs, &mut stats),
         ship_tier_modifiers: BTreeMap::new(),
+        client_ship_stat_lookup: BTreeMap::new(),
+        officer_core_stat_thresholds: BTreeMap::new(),
         modifier_effects: BTreeMap::new(),
     };
 
     if let Some(ship_tiers) = read_optional_json(&decoded_dir.join("ShipTierSpecs.json"))? {
         collect_ship_tiers(&mut catalog, &ship_tiers, &mut stats);
     }
+    if let Some(value) = read_optional_json(&decoded_dir.join("ClientShipStatLookupSpecs.json"))? {
+        catalog.client_ship_stat_lookup = collect_client_ship_stat_lookup(&value);
+    }
+    if let Some(value) =
+        read_optional_json(&decoded_dir.join("OfficerCoreStatThresholdsSpecs.json"))?
+    {
+        catalog.officer_core_stat_thresholds = collect_officer_core_stat_thresholds(&value);
+    }
 
     for file_name in [
+        "OfficerAbilityBuffSpecs.json",
         "ResearchSpecs.json",
         "ShipBonusBuffSpecs.json",
         "ShipLevelUpBonusBuffsSpecs.json",
+        "ConsumableBuffs.json",
     ] {
         if let Some(value) = read_optional_json(&decoded_dir.join(file_name))? {
             collect_effect_table(&mut catalog, &value, &mut stats);
+            if file_name == "ShipBonusBuffSpecs.json" {
+                collect_implicit_ship_bonus_ids(&mut catalog, &value);
+            }
         }
     }
     if let Some(value) = read_optional_json(&decoded_dir.join("StarbaseBuffs.json"))? {
@@ -151,7 +194,7 @@ struct GenerationStats {
 impl GenerationStats {
     fn print_summary(&self, catalog: &CompactCombatCatalog) {
         eprintln!(
-            "combat static catalog: hulls={} components={} ship_tier_modifiers={} modifier_effects={} \
+            "combat static catalog: hulls={} components={} ship_tier_modifiers={} core_threshold_tables={} modifier_effects={} \
              skipped(malformed_hulls={}, malformed_components={}, malformed_tiers={}, malformed_effects={}, malformed_value_entries={})",
             catalog.hulls.len(),
             catalog.components.len(),
@@ -160,6 +203,7 @@ impl GenerationStats {
                 .values()
                 .map(BTreeMap::len)
                 .sum::<usize>(),
+            catalog.officer_core_stat_thresholds.len(),
             catalog.modifier_effects.len(),
             self.malformed_hulls,
             self.malformed_components,
@@ -201,6 +245,17 @@ fn collect_hulls(value: &Value, stats: &mut GenerationStats) -> BTreeMap<String,
                 .into_iter()
                 .filter(|component_id| is_real_component_id(component_id))
                 .collect(),
+                ship_bonus_ids: string_array_field(
+                    hull,
+                    &[
+                        "all_ship_bonus_ids",
+                        "allShipBonusIds",
+                        "ship_bonus_ids",
+                        "shipBonusIds",
+                        "shipBonuses",
+                    ],
+                ),
+                core_stat_modifiers: core_stat_modifiers_from_hull(hull),
             },
         );
     }
@@ -217,6 +272,8 @@ fn inferred_hull_type(raw_hull_type: Option<&str>, id_str: &str) -> String {
         "HULLTYPE_BATTLESHIP".to_string()
     } else if id_str.contains("_Explorer_") {
         "HULLTYPE_EXPLORER".to_string()
+    } else if id_str.contains("_Interceptor_") {
+        "HULLTYPE_INTERCEPTOR".to_string()
     } else if id_str.contains("_Destroyer_") {
         "HULLTYPE_DESTROYER".to_string()
     } else if id_str.contains("_Survey_") {
@@ -225,6 +282,80 @@ fn inferred_hull_type(raw_hull_type: Option<&str>, id_str: &str) -> String {
         "HULLTYPE_ARMADATARGET".to_string()
     } else {
         "HULLTYPE_UNKNOWN".to_string()
+    }
+}
+
+fn core_stat_modifiers_from_hull(hull: &Value) -> Vec<CompactCoreStatModifier> {
+    hull.get("coreStatModifiers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|modifier| {
+            let stat = modifier.get("type").and_then(Value::as_str)?;
+            Some(CompactCoreStatModifier {
+                stat: stat.to_string(),
+                bonus: number_field(modifier, &["bonus"]),
+                threshold: number_field(modifier, &["threshold"]),
+            })
+        })
+        .collect()
+}
+
+fn collect_officer_core_stat_thresholds(
+    value: &Value,
+) -> BTreeMap<String, Vec<CompactCoreStatThreshold>> {
+    let mut thresholds_by_stat = BTreeMap::new();
+    for (fallback_stat, spec) in collection_entries(value, &["officerCoreStatThresholds"]) {
+        let stat_key = spec
+            .get("coreStatType")
+            .and_then(Value::as_str)
+            .and_then(officer_core_stat_key)
+            .or_else(|| fallback_stat.and_then(officer_core_stat_key));
+        let Some(stat_key) = stat_key else {
+            continue;
+        };
+        let Some(raw_thresholds) = spec.get("thresholds") else {
+            continue;
+        };
+        let mut thresholds = if let Some(raw_thresholds) = raw_thresholds.as_object() {
+            raw_thresholds
+                .iter()
+                .filter_map(|(threshold, bonus)| {
+                    Some(CompactCoreStatThreshold {
+                        threshold: threshold.parse().ok()?,
+                        bonus: number_value(bonus)?,
+                    })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            raw_thresholds
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|threshold| {
+                    Some(CompactCoreStatThreshold {
+                        threshold: number_field(threshold, &["statTotal"]),
+                        bonus: number_field(threshold, &["statBonus"]),
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        thresholds.sort_by(|a, b| a.threshold.total_cmp(&b.threshold));
+        thresholds
+            .retain(|threshold| threshold.threshold.is_finite() && threshold.bonus.is_finite());
+        if !thresholds.is_empty() {
+            thresholds_by_stat.insert(stat_key.to_string(), thresholds);
+        }
+    }
+    thresholds_by_stat
+}
+
+fn officer_core_stat_key(value: &str) -> Option<&'static str> {
+    match value {
+        "1" | "OFFICERCORESTATTYPE_ATTACK" | "ATTACK" => Some("1"),
+        "2" | "OFFICERCORESTATTYPE_DEFENSE" | "DEFENSE" => Some("2"),
+        "3" | "OFFICERCORESTATTYPE_HEALTH" | "HEALTH" => Some("3"),
+        _ => None,
     }
 }
 
@@ -345,6 +476,65 @@ fn collect_ship_tiers(
     }
 }
 
+fn collect_client_ship_stat_lookup(
+    value: &Value,
+) -> BTreeMap<String, BTreeMap<String, CompactBaseStats>> {
+    let rows = value
+        .get("clientShipStatLookupSpecs")
+        .and_then(|specs| specs.get("shipStats"))
+        .or_else(|| value.get("shipStats"))
+        .unwrap_or(value);
+    let row_values: Vec<&Value> = if let Some(array) = rows.as_array() {
+        array.iter().collect()
+    } else if let Some(object) = rows.as_object() {
+        object.values().collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut lookup = BTreeMap::new();
+    for row in row_values {
+        let Some(level) = integer_field(row, &["level"]) else {
+            continue;
+        };
+        let mut by_hull_type = BTreeMap::new();
+        for (hull_type, prefix) in [
+            ("HULLTYPE_BATTLESHIP", "battleship"),
+            ("HULLTYPE_DESTROYER", "destroyer"),
+            ("HULLTYPE_EXPLORER", "explorer"),
+            ("HULLTYPE_SURVEY", "survey"),
+            ("HULLTYPE_DEFENSE", "defense"),
+        ] {
+            let stats = client_ship_lookup_stats(row, prefix);
+            if !stats.is_zero() {
+                by_hull_type.insert(hull_type.to_string(), stats);
+            }
+        }
+        if !by_hull_type.is_empty() {
+            lookup.insert(level.to_string(), by_hull_type);
+        }
+    }
+    lookup
+}
+
+fn client_ship_lookup_stats(row: &Value, prefix: &str) -> CompactBaseStats {
+    CompactBaseStats {
+        accuracy: lookup_number(row, prefix, "Accuracy"),
+        armor_piercing: lookup_number(row, prefix, "Penetration"),
+        shield_piercing: lookup_number(row, prefix, "Modulation"),
+        dodge: lookup_number(row, prefix, "Dodge"),
+        armor_plating: lookup_number(row, prefix, "Plating"),
+        shield_absorption: lookup_number(row, prefix, "Absorption"),
+        ..CompactBaseStats::default()
+    }
+}
+
+fn lookup_number(row: &Value, prefix: &str, suffix: &str) -> f64 {
+    row.get(format!("{prefix}{suffix}"))
+        .and_then(number_value)
+        .unwrap_or_default()
+}
+
 fn collect_effect_table(
     catalog: &mut CompactCombatCatalog,
     value: &Value,
@@ -355,11 +545,13 @@ fn collect_effect_table(
         value,
         &[
             "researchProjects",
+            "officerAbilitySpecs",
             "starbaseBuffsSpecs",
             "forbiddenTechBuffsSpecs",
             "shipBonusSpecs",
             "shipBonusBuffSpecs",
             "shipLevelUpBonusBuffsSpecs",
+            "consumableBuffsSpecs",
             "buffs",
             "effects",
         ],
@@ -379,6 +571,7 @@ fn collect_effect_table(
                     continue;
                 };
                 if let Some(row) = compact_effect(source_id, &source_name, effect, stats) {
+                    insert_modifier_effect(catalog, &effect_id, row.clone());
                     rows.push(row);
                 }
             }
@@ -393,11 +586,7 @@ fn collect_effect_table(
         }
 
         if !rows.is_empty() {
-            catalog
-                .modifier_effects
-                .entry(source_id.to_string())
-                .or_default()
-                .extend(rows);
+            insert_modifier_effects(catalog, source_id, rows);
         }
     }
 }
@@ -419,11 +608,8 @@ fn collect_module_effects(
             .unwrap_or(buff_id);
         let source_name = source_name(effect, module_id);
         if let Some(row) = compact_effect(module_id, &source_name, effect, stats) {
-            catalog
-                .modifier_effects
-                .entry(module_id.to_string())
-                .or_default()
-                .push(row);
+            insert_modifier_effect(catalog, buff_id, row.clone());
+            insert_modifier_effect(catalog, module_id, row);
         }
     }
 }
@@ -453,6 +639,7 @@ fn collect_forbidden_tech_effects(
                             continue;
                         };
                         if let Some(row) = compact_effect(tech_id, &source_name, effect, stats) {
+                            insert_modifier_effect(catalog, &effect_id, row.clone());
                             rows.push(row);
                         }
                     }
@@ -465,12 +652,48 @@ fn collect_forbidden_tech_effects(
                 .entry(tech_id.to_string())
                 .or_default();
         } else {
-            catalog
-                .modifier_effects
-                .entry(tech_id.to_string())
-                .or_default()
-                .extend(rows);
+            insert_modifier_effects(catalog, tech_id, rows);
         }
+    }
+}
+
+fn collect_implicit_ship_bonus_ids(catalog: &mut CompactCombatCatalog, value: &Value) {
+    for (fallback_id, spec) in collection_entries(value, &["shipBonusSpecs", "shipBonusBuffSpecs"])
+    {
+        let Some(buff_id) = string_field(spec, &["id", "buffId", "effectId"]).or(fallback_id)
+        else {
+            continue;
+        };
+        let Some(hull) = catalog.hulls.get_mut(buff_id) else {
+            continue;
+        };
+        if !hull
+            .ship_bonus_ids
+            .iter()
+            .any(|ship_bonus_id| ship_bonus_id == buff_id)
+        {
+            hull.ship_bonus_ids.push(buff_id.to_string());
+        }
+    }
+}
+
+fn insert_modifier_effect(catalog: &mut CompactCombatCatalog, lookup_id: &str, row: CompactEffect) {
+    let entry = catalog
+        .modifier_effects
+        .entry(lookup_id.to_string())
+        .or_default();
+    if !entry.iter().any(|existing| existing == &row) {
+        entry.push(row);
+    }
+}
+
+fn insert_modifier_effects(
+    catalog: &mut CompactCombatCatalog,
+    lookup_id: &str,
+    rows: Vec<CompactEffect>,
+) {
+    for row in rows {
+        insert_modifier_effect(catalog, lookup_id, row);
     }
 }
 
@@ -490,11 +713,13 @@ fn effect_lookup(value: &Value) -> BTreeMap<String, &Value> {
         value,
         &[
             "researchEffects",
+            "officerAbilitySpecs",
             "starbaseBuffsSpecs",
             "forbiddenTechBuffsSpecs",
             "shipBonusSpecs",
             "shipBonusBuffSpecs",
             "shipLevelUpBonusBuffsSpecs",
+            "consumableBuffsSpecs",
             "buffs",
             "effects",
         ],
@@ -536,6 +761,10 @@ fn compact_effect(
             .unwrap_or("BUFFOPERATION_UNKNOWN")
             .to_string(),
         values,
+        target_code: scalar_string_field(effect, &["targetCode", "target_code"]),
+        trigger_code: scalar_string_field(effect, &["triggerCode", "trigger_code"]),
+        condition_codes: scalar_string_array_field(effect, &["conditionCodes", "condition_codes"]),
+        attributes: object_field(effect, &["attributes"]),
         show_percentage: bool_field(effect, &["showPercentage", "show_percentage"])
             .unwrap_or(false),
     })
@@ -703,7 +932,7 @@ fn string_array_field_opt(value: &Value, names: &[&str]) -> Option<Vec<String>> 
             items
                 .iter()
                 .filter_map(|item| {
-                    item.as_str().map(ToString::to_string).or_else(|| {
+                    scalar_string_value(item).or_else(|| {
                         string_field(item, &["id", "componentId"]).map(ToString::to_string)
                     })
                 })
@@ -712,12 +941,48 @@ fn string_array_field_opt(value: &Value, names: &[&str]) -> Option<Vec<String>> 
     })
 }
 
+fn scalar_string_array_field(value: &Value, names: &[&str]) -> Vec<String> {
+    nested_value(value, names)
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(scalar_string_value).collect())
+        .unwrap_or_default()
+}
+
+fn scalar_string_field(value: &Value, names: &[&str]) -> Option<String> {
+    nested_value(value, names).and_then(scalar_string_value)
+}
+
+fn scalar_string_value(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(value) => Some(i64::from(*value).to_string()),
+        _ => None,
+    }
+}
+
+fn object_field(value: &Value, names: &[&str]) -> BTreeMap<String, Value> {
+    nested_value(value, names)
+        .and_then(Value::as_object)
+        .map(|object| {
+            object
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn string_field<'a>(value: &'a Value, names: &[&str]) -> Option<&'a str> {
     nested_value(value, names).and_then(Value::as_str)
 }
 
 fn bool_field(value: &Value, names: &[&str]) -> Option<bool> {
     nested_value(value, names).and_then(Value::as_bool)
+}
+
+fn is_zero(value: &f64) -> bool {
+    value.abs() <= f64::EPSILON
 }
 
 fn number_field(value: &Value, names: &[&str]) -> f64 {

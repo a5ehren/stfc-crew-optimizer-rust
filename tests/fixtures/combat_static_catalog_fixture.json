@@ -5,7 +5,12 @@
       "id": "hull-1",
       "name": "Test Battleship",
       "hull_type": "HULLTYPE_BATTLESHIP",
-      "default_component_ids": ["armor-1", "shield-1", "engine-1", "weapon-1"]
+      "default_component_ids": ["armor-1", "shield-1", "engine-1", "weapon-1"],
+      "core_stat_modifiers": [
+        {"stat": "OFFICERCORESTATTYPE_ATTACK"},
+        {"stat": "OFFICERCORESTATTYPE_DEFENSE"},
+        {"stat": "OFFICERCORESTATTYPE_HEALTH"}
+      ]
     }
   },
   "components": {
@@ -62,6 +67,11 @@
         "armor_plating": 10.0
       }
     }
+  },
+  "officer_core_stat_thresholds": {
+    "1": [{"threshold": 20.0, "bonus": 0.1}, {"threshold": 40.0, "bonus": 0.2}],
+    "2": [{"threshold": 20.0, "bonus": 0.1}, {"threshold": 40.0, "bonus": 0.2}],
+    "3": [{"threshold": 20.0, "bonus": 0.1}, {"threshold": 40.0, "bonus": 0.2}]
   },
   "modifier_effects": {}
 }

@@ -225,6 +225,8 @@ fn empty_catalog() -> StaticCatalog {
         ships: Vec::new(),
         officers: Vec::new(),
         non_crew_officer_ids: Vec::new(),
+        officer_core_stat_multipliers: BTreeMap::new(),
+        officer_core_stat_thresholds: BTreeMap::new(),
     }
 }
 

@@ -14,11 +14,17 @@ fn generator_parses_decoded_static_shapes() {
               "id": "hull-1",
               "type": "HULLTYPE_BATTLESHIP",
               "componentDefaults": ["armor-1", "-1", "shield-1", "engine-1", "weapon-1"],
+              "shipBonuses": ["bonus-1"],
               "idRefs": { "locaId": "hull-name" }
             },
             "hull-2": {
               "id": "hull-2",
               "idStr": "Hull_G4_Destroyer_None_Defiant",
+              "componentDefaults": ["armor-1", "shield-1", "engine-1", "weapon-1"]
+            },
+            "hull-3": {
+              "id": "hull-3",
+              "idStr": "Hull_L54_Interceptor_Mar_Dominion",
               "componentDefaults": ["armor-1", "shield-1", "engine-1", "weapon-1"]
             }
           }
@@ -97,6 +103,43 @@ fn generator_parses_decoded_static_shapes() {
     )
     .expect("write ship tier specs");
     std::fs::write(
+        decoded_dir.join("ClientShipStatLookupSpecs.json"),
+        r#"{
+          "clientShipStatLookupSpecs": {
+            "shipStats": [
+              {
+                "level": 40,
+                "battleshipAccuracy": 116174,
+                "battleshipPenetration": 19362,
+                "battleshipModulation": 19362,
+                "battleshipDodge": 19362,
+                "battleshipPlating": 19362,
+                "battleshipAbsorption": 77449,
+                "destroyerAccuracy": 19362,
+                "destroyerPenetration": 19362,
+                "destroyerModulation": 116174,
+                "destroyerDodge": 19362,
+                "destroyerPlating": 77449,
+                "destroyerAbsorption": 19362,
+                "explorerAccuracy": 19362,
+                "explorerPenetration": 116174,
+                "explorerModulation": 19362,
+                "explorerDodge": 77449,
+                "explorerPlating": 19362,
+                "explorerAbsorption": 19362,
+                "surveyAccuracy": 51633,
+                "surveyPenetration": 51633,
+                "surveyModulation": 51633,
+                "surveyDodge": 38725,
+                "surveyPlating": 38725,
+                "surveyAbsorption": 38725
+              }
+            ]
+          }
+        }"#,
+    )
+    .expect("write client ship stat lookup specs");
+    std::fs::write(
         decoded_dir.join("ShipBonusBuffSpecs.json"),
         r#"{
           "shipBonusSpecs": {
@@ -105,8 +148,21 @@ fn generator_parses_decoded_static_shapes() {
               "modifierCode": "61",
               "op": "BUFFOPERATION_ADD",
               "rankedBuffValues": ["5", "10"],
+              "targetCode": 1,
+              "triggerCode": 25,
+              "conditionCodes": [17],
+              "attributes": { "factionId": "hostile-faction" },
               "showPercentage": false,
               "idRefs": { "locaId": "bonus-name" }
+            },
+            "hull-3": {
+              "buffId": "hull-3",
+              "modifierCode": "2",
+              "op": "BUFFOPERATION_MULTIPLYADD",
+              "rankedBuffValues": ["1.0"],
+              "targetCode": 1,
+              "triggerCode": 25,
+              "idRefs": { "locaId": "implicit-bonus-name" }
             }
           }
         }"#,
@@ -116,12 +172,25 @@ fn generator_parses_decoded_static_shapes() {
         decoded_dir.join("ResearchSpecs.json"),
         r#"{
           "researchProjects": {
+            "research-1": {
+              "id": "research-1",
+              "buffEffectsIds": ["research-buff-1"],
+              "idRefs": {"locaId": "research-name"}
+            },
             "research-effectless": {
               "id": "research-effectless",
               "idRefs": {"locaId": "effectless-name"}
             }
           },
-          "researchEffects": {}
+          "researchEffects": {
+            "research-buff-1": {
+              "buffId": "research-buff-1",
+              "modifierCode": "2",
+              "op": "BUFFOPERATION_MULTIPLYADD",
+              "rankedBuffValues": ["0.25"],
+              "idRefs": { "locaId": "research-buff-name" }
+            }
+          }
         }"#,
     )
     .expect("write research specs");
@@ -141,6 +210,36 @@ fn generator_parses_decoded_static_shapes() {
         }"#,
     )
     .expect("write starbase buffs");
+    std::fs::write(
+        decoded_dir.join("OfficerAbilityBuffSpecs.json"),
+        r#"{
+          "officerAbilitySpecs": {
+            "ability-buff-1": {
+              "buffId": "ability-buff-1",
+              "modifierCode": "9",
+              "op": "BUFFOPERATION_MULTIPLYADD",
+              "rankedBuffValues": ["0.15"],
+              "idRefs": { "locaId": "ability-buff-name" }
+            }
+          }
+        }"#,
+    )
+    .expect("write officer ability buffs");
+    std::fs::write(
+        decoded_dir.join("ConsumableBuffs.json"),
+        r#"{
+          "consumableBuffsSpecs": {
+            "consumable-buff-1": {
+              "buffId": "consumable-buff-1",
+              "modifierCode": "2",
+              "op": "BUFFOPERATION_MULTIPLYADD",
+              "rankedBuffValues": ["0.4"],
+              "idRefs": { "locaId": "consumable-buff-name" }
+            }
+          }
+        }"#,
+    )
+    .expect("write consumable buffs");
     std::fs::write(
         decoded_dir.join("ForbiddenTechSpecs.json"),
         r#"{
@@ -187,7 +286,10 @@ fn generator_parses_decoded_static_shapes() {
         catalog.hulls["hull-1"].default_component_ids,
         ["armor-1", "shield-1", "engine-1", "weapon-1"]
     );
+    assert_eq!(catalog.hulls["hull-1"].ship_bonus_ids, ["bonus-1"]);
     assert_eq!(catalog.hulls["hull-2"].hull_type, HullType::Destroyer);
+    assert_eq!(catalog.hulls["hull-3"].hull_type, HullType::Interceptor);
+    assert_eq!(catalog.hulls["hull-3"].ship_bonus_ids, ["hull-3"]);
     assert_eq!(catalog.components["armor-1"].stats.hull_hp, 1000.0);
     assert_eq!(catalog.components["armor-1"].stats.armor_plating, 200.0);
     assert_eq!(catalog.components["shield-1"].stats.shield_hp, 500.0);
@@ -225,10 +327,21 @@ fn generator_parses_decoded_static_shapes() {
     assert_eq!(tier.crit_chance, 0.2);
     assert_eq!(tier.crit_modifier, 1.7);
     assert!(!catalog.ship_tier_modifiers["hull-1"].contains_key("3"));
+    let lookup = &catalog.client_ship_stat_lookup["40"]["HULLTYPE_DESTROYER"];
+    assert_eq!(lookup.armor_plating, 77449.0);
+    assert_eq!(lookup.shield_absorption, 19362.0);
+    assert_eq!(lookup.dodge, 19362.0);
 
     let effects = &catalog.modifier_effects["bonus-1"];
     assert_eq!(effects[0].modifier_code, "61");
     assert_eq!(effects[0].values, [5.0, 10.0]);
+    assert_eq!(effects[0].target_code.as_deref(), Some("1"));
+    assert_eq!(effects[0].trigger_code.as_deref(), Some("25"));
+    assert_eq!(effects[0].condition_codes, ["17"]);
+    assert_eq!(
+        effects[0].attributes["factionId"].as_str(),
+        Some("hostile-faction")
+    );
     let module_effects = &catalog.modifier_effects["module-1"];
     assert_eq!(module_effects[0].source_id, "module-1");
     assert_eq!(module_effects[0].modifier_code, "61");
@@ -237,12 +350,25 @@ fn generator_parses_decoded_static_shapes() {
     assert_eq!(forbidden_tech_effects[0].source_id, "ft-1");
     assert_eq!(forbidden_tech_effects[0].modifier_code, "7");
     assert_eq!(forbidden_tech_effects[0].values, [0.2]);
+    let research_effects = &catalog.modifier_effects["research-buff-1"];
+    assert_eq!(research_effects[0].source_id, "research-1");
+    assert_eq!(research_effects[0].modifier_code, "2");
+    assert_eq!(research_effects[0].values, [0.25]);
+    let ability_effects = &catalog.modifier_effects["ability-buff-1"];
+    assert_eq!(ability_effects[0].source_id, "ability-buff-1");
+    assert_eq!(ability_effects[0].modifier_code, "9");
+    assert_eq!(ability_effects[0].values, [0.15]);
+    let consumable_effects = &catalog.modifier_effects["consumable-buff-1"];
+    assert_eq!(consumable_effects[0].source_id, "consumable-buff-1");
+    assert_eq!(consumable_effects[0].modifier_code, "2");
+    assert_eq!(consumable_effects[0].values, [0.4]);
     assert!(catalog.modifier_effects["research-effectless"].is_empty());
 }
 
 #[test]
 fn resolves_static_ship_from_synced_hull_components_tier_and_level() {
-    let catalog = CombatStaticCatalog::from_json(FIXTURE).expect("fixture catalog parses");
+    let catalog =
+        CombatStaticCatalog::from_json(FIXTURE_WITH_CLIENT_LOOKUP).expect("fixture catalog parses");
 
     let ship = catalog
         .static_ship(
@@ -254,12 +380,12 @@ fn resolves_static_ship_from_synced_hull_components_tier_and_level() {
                 "weapon-1".to_string(),
             ],
             2,
-            10,
+            40,
         )
         .expect("ship resolves");
 
     assert_eq!(ship.hull.id, "hull-1");
-    assert_eq!(ship.hull.hull_type, HullType::Battleship);
+    assert_eq!(ship.hull.hull_type, HullType::Destroyer);
     assert_eq!(ship.base.hull_hp, 1100.0);
     assert_eq!(ship.base.shield_hp, 500.0);
     assert_eq!(ship.base.armor_plating, 210.0);
@@ -267,6 +393,13 @@ fn resolves_static_ship_from_synced_hull_components_tier_and_level() {
     assert_eq!(ship.base.dodge, 70.0);
     assert_eq!(ship.base.accuracy, 90.0);
     assert_eq!(ship.weapons[0].id, "weapon-1");
+
+    let lookup = ship
+        .client_ship_lookup_base
+        .expect("client lookup stats resolve for level and hull type");
+    assert_eq!(lookup.armor_plating, 77449.0);
+    assert_eq!(lookup.shield_absorption, 19362.0);
+    assert_eq!(lookup.dodge, 19362.0);
 }
 
 #[test]
@@ -360,6 +493,79 @@ const FIXTURE: &str = r#"{
       "2": {
         "hull_hp": 100.0,
         "armor_plating": 10.0
+      }
+    }
+  },
+  "modifier_effects": {}
+}"#;
+
+const FIXTURE_WITH_CLIENT_LOOKUP: &str = r#"{
+  "build_label": "combat-fixture",
+  "hulls": {
+    "hull-1": {
+      "id": "hull-1",
+      "name": "Test Battleship",
+      "hull_type": "HULLTYPE_DESTROYER",
+      "default_component_ids": ["armor-1", "shield-1", "engine-1", "weapon-1"]
+    }
+  },
+  "components": {
+    "armor-1": {
+      "id": "armor-1",
+      "name": "Armor",
+      "component_type": "COMPONENTTYPE_ARMOR",
+      "hull_hp": 1000.0,
+      "armor_plating": 200.0
+    },
+    "shield-1": {
+      "id": "shield-1",
+      "name": "Shield",
+      "component_type": "COMPONENTTYPE_SHIELD",
+      "shield_hp": 500.0,
+      "shield_absorption": 120.0,
+      "shield_mitigation": 0.8
+    },
+    "engine-1": {
+      "id": "engine-1",
+      "name": "Engine",
+      "component_type": "COMPONENTTYPE_IMPULSE",
+      "dodge": 70.0
+    },
+    "weapon-1": {
+      "id": "weapon-1",
+      "name": "Weapon",
+      "component_type": "COMPONENTTYPE_WEAPON",
+      "weapon": {
+        "minimum_damage": 100.0,
+        "maximum_damage": 300.0,
+        "shots": 2.0,
+        "warm_up": 1,
+        "cooldown": 2,
+        "accuracy": 90.0,
+        "penetration": 80.0,
+        "modulation": 60.0,
+        "crit_chance": 0.1,
+        "crit_modifier": 1.5
+      }
+    }
+  },
+  "ship_tier_modifiers": {
+    "hull-1": {
+      "2": {
+        "hull_hp": 100.0,
+        "armor_plating": 10.0
+      }
+    }
+  },
+  "client_ship_stat_lookup": {
+    "40": {
+      "HULLTYPE_DESTROYER": {
+        "armor_plating": 77449.0,
+        "shield_absorption": 19362.0,
+        "dodge": 19362.0,
+        "accuracy": 19362.0,
+        "armor_piercing": 19362.0,
+        "shield_piercing": 116174.0
       }
     }
   },

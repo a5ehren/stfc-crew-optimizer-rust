@@ -13,6 +13,10 @@ pub struct CombatStaticCatalog {
     #[serde(default)]
     pub ship_tier_modifiers: BTreeMap<String, BTreeMap<String, CombatBaseStats>>,
     #[serde(default)]
+    pub client_ship_stat_lookup: BTreeMap<String, BTreeMap<String, CombatBaseStats>>,
+    #[serde(default)]
+    pub officer_core_stat_thresholds: BTreeMap<String, Vec<CombatCoreStatThreshold>>,
+    #[serde(default)]
     pub modifier_effects: BTreeMap<String, Vec<CombatModifierEffect>>,
 }
 
@@ -23,6 +27,25 @@ pub struct CombatStaticHull {
     pub hull_type: HullType,
     #[serde(default)]
     pub default_component_ids: Vec<String>,
+    #[serde(default)]
+    pub ship_bonus_ids: Vec<String>,
+    #[serde(default)]
+    pub core_stat_modifiers: Vec<CombatCoreStatModifier>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CombatCoreStatThreshold {
+    pub threshold: f64,
+    pub bonus: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CombatCoreStatModifier {
+    pub stat: String,
+    #[serde(default)]
+    pub bonus: f64,
+    #[serde(default)]
+    pub threshold: f64,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -136,6 +159,14 @@ pub struct CombatModifierEffect {
     pub modifier_label: String,
     pub op: String,
     pub values: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_code: Option<String>,
+    #[serde(default)]
+    pub condition_codes: Vec<String>,
+    #[serde(default)]
+    pub attributes: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub show_percentage: bool,
 }
@@ -144,6 +175,8 @@ pub struct CombatModifierEffect {
 pub struct CombatStaticShip {
     pub hull: CombatStaticHull,
     pub base: CombatBaseStats,
+    pub client_ship_lookup_base: Option<CombatBaseStats>,
+    pub officer_core_stat_thresholds: BTreeMap<String, Vec<CombatCoreStatThreshold>>,
     pub components: Vec<CombatStaticComponent>,
     pub weapons: Vec<CombatStaticWeapon>,
 }
@@ -176,7 +209,7 @@ impl CombatStaticCatalog {
         hull_id: &str,
         component_ids: &[String],
         tier: i64,
-        _level: i64,
+        level: i64,
     ) -> Result<CombatStaticShip, CombatStaticCatalogError> {
         let hull = self
             .hulls
@@ -220,6 +253,12 @@ impl CombatStaticCatalog {
         }
 
         Ok(CombatStaticShip {
+            client_ship_lookup_base: self
+                .client_ship_stat_lookup
+                .get(&level.to_string())
+                .and_then(|lookup| lookup.get(hull_type_catalog_key(hull.hull_type)))
+                .copied(),
+            officer_core_stat_thresholds: self.officer_core_stat_thresholds.clone(),
             hull,
             base,
             components,
@@ -262,6 +301,26 @@ impl CombatStaticCatalog {
             }
         }
 
+        for (level, by_hull_type) in &self.client_ship_stat_lookup {
+            if level
+                .parse::<i64>()
+                .ok()
+                .filter(|level| *level > 0)
+                .is_none()
+            {
+                return invalid(format!(
+                    "client ship stat lookup level {level} must be positive"
+                ));
+            }
+            for (hull_type, stats) in by_hull_type {
+                validate_non_empty("client ship stat lookup hull type", hull_type)?;
+                validate_base_stats(
+                    &format!("client ship stat lookup {level}/{hull_type}"),
+                    *stats,
+                )?;
+            }
+        }
+
         for effects in self.modifier_effects.values() {
             for effect in effects {
                 validate_non_empty("modifier source id", &effect.source_id)?;
@@ -279,6 +338,19 @@ impl CombatStaticCatalog {
         }
 
         Ok(())
+    }
+}
+
+fn hull_type_catalog_key(hull_type: HullType) -> &'static str {
+    match hull_type {
+        HullType::Armada => "HULLTYPE_ARMADATARGET",
+        HullType::Battleship => "HULLTYPE_BATTLESHIP",
+        HullType::Destroyer => "HULLTYPE_DESTROYER",
+        HullType::Explorer => "HULLTYPE_EXPLORER",
+        HullType::Interceptor => "HULLTYPE_INTERCEPTOR",
+        HullType::Survey => "HULLTYPE_SURVEY",
+        HullType::Station => "HULLTYPE_STATION",
+        HullType::Unknown => "HULLTYPE_UNKNOWN",
     }
 }
 

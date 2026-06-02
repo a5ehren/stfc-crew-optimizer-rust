@@ -100,7 +100,11 @@ fn builder_generates_level_variants_from_hull_specs() {
                     "grade": 4,
                     "ratingMax": 4000.0,
                     "idRefs": {"artId": "7", "locaId": "44"},
-                    "componentDefaults": ["202", "203"]
+                    "componentDefaults": ["202", "203"],
+                    "coreStatModifiers": [
+                        {"type": "OFFICERCORESTATTYPE_ATTACK", "bonus": 3.5, "threshold": 75},
+                        {"type": "OFFICERCORESTATTYPE_HEALTH", "bonus": 3.5, "threshold": 75}
+                    ]
                 }
             }
         }),
@@ -192,6 +196,13 @@ fn builder_generates_level_variants_from_hull_specs() {
     assert_eq!(catalog["ships"][0]["loca_id"], "44");
     assert_eq!(catalog["ships"][0]["sync_hull_ids"][0], "999");
     assert_eq!(catalog["ships"][0]["portrait_art_id"], "7");
+    assert_eq!(
+        catalog["ships"][0]["core_stat_modifiers"],
+        json!([
+            {"stat": "OFFICERCORESTATTYPE_ATTACK", "bonus": 3.5, "threshold": 75.0},
+            {"stat": "OFFICERCORESTATTYPE_HEALTH", "bonus": 3.5, "threshold": 75.0}
+        ])
+    );
     assert_eq!(catalog["officers"].as_array().expect("officers").len(), 1);
     assert!(catalog["officers"][0]["display_name"]
         .as_str()
@@ -201,6 +212,73 @@ fn builder_generates_level_variants_from_hull_specs() {
     assert_eq!(catalog["officers"][0]["portrait_art_id"], "150");
     assert_eq!(catalog["officers"][0]["attack_bonus"], 0.1);
     assert_eq!(catalog["officers"][0]["loot_bonus"], 0.5);
+}
+
+#[test]
+fn builder_exports_officer_core_stat_tables_for_below_deck_projection() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("OfficerSpecs.json"),
+        json!({
+            "officerSpecs": {
+                "54002": {
+                    "id": "54002",
+                    "officerType": "OFFICERTYPE_REGULAROFFICER",
+                    "rarity": "RARITY_RARE",
+                    "attack": 12,
+                    "defense": 10,
+                    "health": 6,
+                    "idRefs": {"artId": "-1", "locaId": "54002"}
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("OfficerCoreStatSpecs.json"),
+        json!({
+            "officerCoreStatSpecs": {
+                "1": {"level": 1, "stats": {"1": 1.0, "2": 2.5, "3": 5.0, "4": 12.0}},
+                "2": {"level": 2, "stats": {"1": 1.1, "2": 2.73, "3": 5.53, "4": 13.02}}
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("OfficerCoreStatThresholdsSpecs.json"),
+        json!({
+            "officerCoreStatThresholds": {
+                "1": {"coreStatType": "OFFICERCORESTATTYPE_ATTACK", "thresholds": {"20": 0.1, "40": 0.2}},
+                "2": {"coreStatType": "OFFICERCORESTATTYPE_DEFENSE", "thresholds": {"20": 0.1, "40": 0.2}},
+                "3": {"coreStatType": "OFFICERCORESTATTYPE_HEALTH", "thresholds": {"20": 0.1, "40": 0.2}}
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    assert_eq!(catalog["officers"][0]["rarity"], "RARITY_RARE");
+    assert_eq!(catalog["officers"][0]["core_attack"], 12.0);
+    assert_eq!(catalog["officers"][0]["core_defense"], 10.0);
+    assert_eq!(catalog["officers"][0]["core_health"], 6.0);
+    assert_eq!(catalog["officer_core_stat_multipliers"]["2"]["3"], 5.53);
+    assert_eq!(
+        catalog["officer_core_stat_thresholds"]["3"],
+        json!([
+            {"threshold": 20.0, "bonus": 0.1},
+            {"threshold": 40.0, "bonus": 0.2}
+        ])
+    );
 }
 
 #[test]
@@ -462,10 +540,8 @@ fn builder_keeps_target_specialty_unset_when_multiple_ships_counter_same_target(
         .find(|ship| ship["id"] == "301")
         .expect("second ship generated");
 
-    assert!(
-        shared_target.get("specialty_ship_id").is_none()
-            || shared_target["specialty_ship_id"].is_null()
-    );
+    assert_eq!(shared_target["specialty_ship_id"], "300");
+    assert_eq!(shared_target["specialty_ship_ids"], json!(["300", "301"]));
     assert_eq!(
         first_ship["specialty_target_ids"],
         json!(["target-hull-200"])

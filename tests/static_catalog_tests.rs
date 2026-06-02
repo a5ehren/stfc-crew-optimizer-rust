@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use stfc_crew_optimizer_rust::core::static_catalog::{CatalogEffect, StaticCatalog};
 
@@ -176,16 +176,66 @@ fn embedded_catalog_mirrors_specialty_counter_links() {
                 .find(|target| target.id == *target_id)
                 .expect("specialty target exists");
             assert!(
-                target.specialty_ship_id.as_deref().is_none()
-                    || target.specialty_ship_id.as_deref() == Some(ship.id.as_str()),
-                "{} points at a different counter ship",
-                target.id
+                target
+                    .specialty_ship_ids
+                    .iter()
+                    .any(|ship_id| ship_id == &ship.id),
+                "{} does not list {} as a counter ship",
+                target.id,
+                ship.id
             );
         }
     }
 
     assert!(target_side_links > 0);
     assert!(ship_side_links > 0);
+}
+
+#[test]
+fn embedded_catalog_fills_multi_counter_target_fields() {
+    let raw: serde_json::Value =
+        serde_json::from_str(include_str!("../src/static_catalog/catalog.compact.json"))
+            .expect("embedded catalog json parses");
+    let targets = raw["targets"].as_array().expect("targets");
+    let ships = raw["ships"].as_array().expect("ships");
+    let target_by_id = targets
+        .iter()
+        .map(|target| (target["id"].as_str().expect("target id"), target))
+        .collect::<BTreeMap<_, _>>();
+    let mut checked_links = 0;
+
+    for ship in ships {
+        let Some(ship_id) = ship["id"].as_str() else {
+            continue;
+        };
+        let Some(target_ids) = ship["specialty_target_ids"].as_array() else {
+            continue;
+        };
+        for target_id in target_ids.iter().filter_map(|target_id| target_id.as_str()) {
+            checked_links += 1;
+            let target = target_by_id
+                .get(target_id)
+                .expect("ship-side specialty target exists");
+            let specialty_ship_ids = target["specialty_ship_ids"]
+                .as_array()
+                .expect("target has full specialty ship id list")
+                .iter()
+                .map(|ship_id| ship_id.as_str().expect("specialty ship id"))
+                .collect::<BTreeSet<_>>();
+            assert!(
+                specialty_ship_ids.contains(ship_id),
+                "{target_id} does not include {ship_id} in specialty_ship_ids"
+            );
+            assert!(
+                target["specialty_ship_id"]
+                    .as_str()
+                    .is_some_and(|ship_id| specialty_ship_ids.contains(ship_id)),
+                "{target_id} does not expose a primary specialty_ship_id"
+            );
+        }
+    }
+
+    assert!(checked_links > 0);
 }
 
 #[test]

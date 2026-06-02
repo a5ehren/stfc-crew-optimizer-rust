@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use crate::core::buff_summary::{build_buff_summary, BuffSummary};
 use crate::core::combat_modifiers::aggregate_supported_modifiers;
 use crate::core::combat_static_catalog::CombatStaticCatalog;
-use crate::core::optimizer::{optimize, OptimizationReport, OptimizationRequest};
+use crate::core::optimizer::{optimize_with_combat, OptimizationReport, OptimizationRequest};
 use crate::core::player_profile::PlayerProfile;
 use crate::core::projection_input::{build_projection_sources, ProjectionGap};
 use crate::core::raw_snapshot::RawSnapshot;
@@ -207,7 +207,16 @@ impl AppHandle {
             guard.snapshot.clone()
         };
         let profile = PlayerProfile::from_snapshot(&snapshot, &self.catalog);
-        optimize(&self.catalog, &profile, request)
+        let projection_sources = build_projection_sources(&snapshot, &self.combat_catalog);
+        let modifier_aggregation = aggregate_supported_modifiers(&snapshot, &self.combat_catalog);
+        optimize_with_combat(
+            &self.catalog,
+            &self.combat_catalog,
+            &projection_sources,
+            modifier_aggregation.totals,
+            &profile,
+            request,
+        )
     }
 
     fn advance_revision(&self) {

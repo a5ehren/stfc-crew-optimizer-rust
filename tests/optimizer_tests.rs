@@ -1,6 +1,13 @@
+use std::collections::BTreeSet;
+
 use serde_json::{json, Value};
-use stfc_crew_optimizer_rust::core::optimizer::{optimize, Objective, OptimizationRequest};
+use stfc_crew_optimizer_rust::core::combat_modifiers::ModifierTotals;
+use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
+use stfc_crew_optimizer_rust::core::optimizer::{
+    optimize, optimize_with_combat, Objective, OptimizationRequest,
+};
 use stfc_crew_optimizer_rust::core::player_profile::PlayerProfile;
+use stfc_crew_optimizer_rust::core::projection_input::build_projection_sources;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
 
@@ -180,6 +187,209 @@ fn embedded_catalog_optimizer_uses_nx01_for_xindi_aquatic_counter() {
         .results
         .iter()
         .all(|result| result.ship.spec.id == "2289346504"));
+}
+
+#[test]
+fn optimizer_uses_combat_projection_sources_when_available() {
+    let catalog = StaticCatalog::from_json(COMBAT_OPTIMIZER_FIXTURE).expect("catalog parses");
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_FIXTURE_CATALOG).expect("combat");
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-real-ship".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-real-ship",
+                "hull_id": "player-hull",
+                "tier": 1,
+                "level": 1,
+                "components": ["player-armor", "player-shield", "player-engine", "player-weapon"]
+            }),
+        );
+    for oid in ["101", "102", "103"] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":1,"level":1}),
+            );
+    }
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+    let projection_sources = build_projection_sources(&snapshot, &combat_catalog);
+
+    let report = optimize_with_combat(
+        &catalog,
+        &combat_catalog,
+        &projection_sources,
+        ModifierTotals::default(),
+        &profile,
+        OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
+    );
+
+    assert!(report.missing_inputs.is_empty());
+    assert_eq!(report.results.len(), 3);
+    assert!(report
+        .results
+        .iter()
+        .all(|result| result.projection.hull_capacity == 1000.0));
+    assert!(report
+        .results
+        .iter()
+        .all(|result| result.projection.hull_capacity != 999_999.0));
+    assert!(report
+        .results
+        .iter()
+        .all(|result| !result.confidence.contains("placeholder")));
+}
+
+#[test]
+fn combat_optimizer_selects_below_deck_officers_for_core_stat_projection() {
+    let mut fixture =
+        serde_json::from_str::<Value>(COMBAT_OPTIMIZER_FIXTURE).expect("fixture json parses");
+    fixture["officer_core_stat_multipliers"] = json!({
+        "1": {"1": 1.0, "2": 1.0, "3": 1.0}
+    });
+    fixture["officer_core_stat_thresholds"] = json!({
+        "3": [
+            {"threshold": 50.0, "bonus": 1.0}
+        ]
+    });
+    fixture["officers"] = json!([
+        {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
+        {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
+        {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
+        {"id":"104","display_name":"Z Health Below","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":100.0}
+    ]);
+    fixture["ships"][0]["core_stat_modifiers"] = json!([
+        {"stat": "OFFICERCORESTATTYPE_HEALTH", "bonus": 3.5, "threshold": 75.0}
+    ]);
+    let catalog_json = serde_json::to_string(&fixture).expect("fixture serializes");
+    let catalog = StaticCatalog::from_json(&catalog_json).expect("catalog parses");
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_FIXTURE_CATALOG).expect("combat");
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-real-ship".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-real-ship",
+                "hull_id": "player-hull",
+                "tier": 1,
+                "level": 1,
+                "components": ["player-armor", "player-shield", "player-engine", "player-weapon"]
+            }),
+        );
+    for oid in ["101", "102", "103", "104"] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":1,"level":1}),
+            );
+    }
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+    let projection_sources = build_projection_sources(&snapshot, &combat_catalog);
+
+    let report = optimize_with_combat(
+        &catalog,
+        &combat_catalog,
+        &projection_sources,
+        ModifierTotals::default(),
+        &profile,
+        OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
+    );
+
+    assert!(report.missing_inputs.is_empty());
+    let result = report.results.first().expect("top result");
+    assert_eq!(result.crew.below_deck.len(), 1);
+    assert_eq!(result.crew.below_deck[0].display_name, "Z Health Below");
+    let bridge_ids = result
+        .crew
+        .officers
+        .iter()
+        .chain(std::iter::once(&result.crew.captain))
+        .map(|officer| officer.officer_id.as_str())
+        .collect::<BTreeSet<_>>();
+    assert!(result
+        .crew
+        .below_deck
+        .iter()
+        .all(|officer| !bridge_ids.contains(officer.officer_id.as_str())));
+    assert_eq!(result.projection.hull_capacity, 2000.0);
+}
+
+#[test]
+fn combat_optimizer_core_stat_thresholds_require_matching_ship_core_modifier() {
+    let mut fixture =
+        serde_json::from_str::<Value>(COMBAT_OPTIMIZER_FIXTURE).expect("fixture json parses");
+    fixture["officer_core_stat_multipliers"] = json!({
+        "1": {"1": 1.0}
+    });
+    fixture["officer_core_stat_thresholds"] = json!({
+        "3": [
+            {"threshold": 50.0, "bonus": 1.0}
+        ]
+    });
+    fixture["officers"] = json!([
+        {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
+        {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
+        {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
+        {"id":"104","display_name":"Z Health Below","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":100.0}
+    ]);
+    let catalog_json = serde_json::to_string(&fixture).expect("fixture serializes");
+    let catalog = StaticCatalog::from_json(&catalog_json).expect("catalog parses");
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_FIXTURE_CATALOG).expect("combat");
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-real-ship".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-real-ship",
+                "hull_id": "player-hull",
+                "tier": 1,
+                "level": 1,
+                "components": ["player-armor", "player-shield", "player-engine", "player-weapon"]
+            }),
+        );
+    for oid in ["101", "102", "103", "104"] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":1,"level":1}),
+            );
+    }
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+    let projection_sources = build_projection_sources(&snapshot, &combat_catalog);
+
+    let report = optimize_with_combat(
+        &catalog,
+        &combat_catalog,
+        &projection_sources,
+        ModifierTotals::default(),
+        &profile,
+        OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
+    );
+
+    assert!(report.missing_inputs.is_empty());
+    let result = report.results.first().expect("top result");
+    assert_eq!(result.projection.hull_capacity, 1000.0);
 }
 
 #[test]
@@ -494,4 +704,63 @@ const SHIP_SIDE_COUNTER_FIXTURE: &str = r#"{
     {"id":"103","display_name":"Damage Officer","attack_bonus":0.22,"defense_bonus":0.01,"loot_bonus":0.0,"rep_bonus":0.0},
     {"id":"104","display_name":"Reputation Officer","attack_bonus":0.03,"defense_bonus":0.08,"loot_bonus":0.0,"rep_bonus":0.25}
   ]
+}"#;
+
+const COMBAT_OPTIMIZER_FIXTURE: &str = r#"{
+  "build_label": "optimizer-combat-fixture",
+  "game_data_version": "static-test-v1",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "targets": [
+    {
+      "id": "target-hull-hostile-hull",
+      "display_name": "Hostile 1",
+      "class": "hostile",
+      "level": 1,
+      "hull_type": "explorer",
+      "standard_loot": 100.0,
+      "chest_loot": 100.0,
+      "faction_reputation": 10.0,
+      "ship_slots": 1
+    }
+  ],
+  "ships": [
+    {
+      "id": "ship-real",
+      "display_name": "Real Ship",
+      "sync_hull_ids": ["player-hull"],
+      "hull_type": "battleship",
+      "attack": 1.0,
+      "defense": 1.0,
+      "hull": 999999.0,
+      "specialty_target_ids": []
+    }
+  ],
+  "officers": [
+    {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0},
+    {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0},
+    {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0}
+  ]
+}"#;
+
+const COMBAT_FIXTURE_CATALOG: &str = r#"{
+  "build_label": "combat-fixture",
+  "hulls": {
+    "player-hull": {"id":"player-hull","name":"Player","hull_type":"HULLTYPE_BATTLESHIP","default_component_ids":["player-armor","player-shield","player-engine","player-weapon"]},
+    "hostile-hull": {"id":"hostile-hull","name":"Hostile","hull_type":"HULLTYPE_EXPLORER","default_component_ids":["hostile-armor","hostile-shield","hostile-engine","hostile-weapon"]}
+  },
+  "components": {
+    "player-armor": {"id":"player-armor","name":"Armor","component_type":"COMPONENTTYPE_ARMOR","hull_hp":1000.0,"armor_plating":100.0},
+    "player-shield": {"id":"player-shield","name":"Shield","component_type":"COMPONENTTYPE_SHIELD","shield_hp":500.0,"shield_absorption":100.0,"shield_mitigation":0.8},
+    "player-engine": {"id":"player-engine","name":"Engine","component_type":"COMPONENTTYPE_IMPULSE","dodge":100.0},
+    "player-weapon": {"id":"player-weapon","name":"Weapon","component_type":"COMPONENTTYPE_WEAPON","weapon":{"minimum_damage":100.0,"maximum_damage":300.0,"shots":2.0,"warm_up":1,"cooldown":1,"accuracy":100.0,"penetration":100.0,"modulation":100.0,"crit_chance":0.0,"crit_modifier":1.0}},
+    "hostile-armor": {"id":"hostile-armor","name":"Armor","component_type":"COMPONENTTYPE_ARMOR","hull_hp":1000.0,"armor_plating":150.0},
+    "hostile-shield": {"id":"hostile-shield","name":"Shield","component_type":"COMPONENTTYPE_SHIELD","shield_hp":500.0,"shield_absorption":150.0,"shield_mitigation":0.8},
+    "hostile-engine": {"id":"hostile-engine","name":"Engine","component_type":"COMPONENTTYPE_IMPULSE","dodge":150.0},
+    "hostile-weapon": {"id":"hostile-weapon","name":"Weapon","component_type":"COMPONENTTYPE_WEAPON","weapon":{"minimum_damage":10.0,"maximum_damage":20.0,"shots":1.0,"warm_up":1,"cooldown":1,"accuracy":50.0,"penetration":50.0,"modulation":50.0,"crit_chance":0.0,"crit_modifier":1.0}}
+  },
+  "ship_tier_modifiers": {},
+  "modifier_effects": {}
 }"#;

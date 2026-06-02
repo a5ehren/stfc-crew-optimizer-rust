@@ -892,12 +892,16 @@ fn ResultCard(
 fn CrewPortraitRow(crew: CrewSet, translator: Translator, game_text: GameText) -> Element {
     let captain_label = translator.text(TextKey::Captain).to_string();
     let officer_label = translator.text(TextKey::Officer).to_string();
+    let below_deck_label = "Below deck".to_string();
 
     rsx! {
         div { class: "crew-portrait-row",
             OfficerPortrait { officer: crew.captain.clone(), role: captain_label, game_text: game_text.clone() }
             for officer in crew.officers.iter() {
                 OfficerPortrait { officer: officer.clone(), role: officer_label.clone(), game_text: game_text.clone() }
+            }
+            for officer in crew.below_deck.iter() {
+                OfficerPortrait { officer: officer.clone(), role: below_deck_label.clone(), game_text: game_text.clone() }
             }
         }
     }

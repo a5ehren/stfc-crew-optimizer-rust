@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,10 @@ pub struct StaticCatalog {
     pub officers: Vec<OfficerSpec>,
     #[serde(default)]
     pub non_crew_officer_ids: Vec<String>,
+    #[serde(default)]
+    pub officer_core_stat_multipliers: BTreeMap<u32, BTreeMap<String, f64>>,
+    #[serde(default)]
+    pub officer_core_stat_thresholds: BTreeMap<String, Vec<CoreStatThreshold>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,6 +75,8 @@ pub struct TargetSpec {
     pub ship_slots: usize,
     #[serde(default)]
     pub specialty_ship_id: Option<String>,
+    #[serde(default)]
+    pub specialty_ship_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,6 +107,8 @@ pub struct ShipSpec {
     pub hull: f64,
     #[serde(default)]
     pub specialty_target_ids: Vec<String>,
+    #[serde(default)]
+    pub core_stat_modifiers: Vec<CoreStatModifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +128,14 @@ pub struct OfficerSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loca_id: Option<String>,
     #[serde(default)]
+    pub rarity: String,
+    #[serde(default)]
+    pub core_attack: f64,
+    #[serde(default)]
+    pub core_defense: f64,
+    #[serde(default)]
+    pub core_health: f64,
+    #[serde(default)]
     pub attack_bonus: f64,
     #[serde(default)]
     pub defense_bonus: f64,
@@ -137,6 +153,21 @@ pub struct OfficerSpec {
     pub portrait_asset_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait_identifier: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CoreStatThreshold {
+    pub threshold: f64,
+    pub bonus: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoreStatModifier {
+    pub stat: String,
+    #[serde(default)]
+    pub bonus: f64,
+    #[serde(default)]
+    pub threshold: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +228,7 @@ impl StaticCatalog {
 
     pub fn from_json(json: &str) -> Result<Self, StaticCatalogError> {
         let mut catalog = serde_json::from_str::<Self>(json)?;
+        catalog.normalize_specialty_counters();
         catalog.validate()?;
         catalog.attach_target_families();
         catalog.attach_portrait_paths();
@@ -366,6 +398,37 @@ impl StaticCatalog {
         }
     }
 
+    fn normalize_specialty_counters(&mut self) {
+        let mut ship_ids_by_target_id = BTreeMap::<String, BTreeSet<String>>::new();
+        for ship in &self.ships {
+            for target_id in &ship.specialty_target_ids {
+                ship_ids_by_target_id
+                    .entry(target_id.clone())
+                    .or_default()
+                    .insert(ship.id.clone());
+            }
+        }
+
+        for target in &mut self.targets {
+            let mut ship_ids = target
+                .specialty_ship_ids
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            if let Some(ship_id) = target.specialty_ship_id.as_deref() {
+                ship_ids.insert(ship_id.to_string());
+            }
+            if let Some(mirrored_ship_ids) = ship_ids_by_target_id.get(&target.id) {
+                ship_ids.extend(mirrored_ship_ids.iter().cloned());
+            }
+
+            target.specialty_ship_ids = ship_ids.into_iter().collect();
+            if target.specialty_ship_id.is_none() {
+                target.specialty_ship_id = target.specialty_ship_ids.first().cloned();
+            }
+        }
+    }
+
     fn validate(&self) -> Result<(), StaticCatalogError> {
         for effects in self
             .research
@@ -401,8 +464,30 @@ impl StaticCatalog {
             validate_nonnegative_finite(&format!("ship {} attack", ship.id), ship.attack)?;
             validate_nonnegative_finite(&format!("ship {} defense", ship.id), ship.defense)?;
             validate_nonnegative_finite(&format!("ship {} hull", ship.id), ship.hull)?;
+            for modifier in &ship.core_stat_modifiers {
+                validate_nonnegative_finite(
+                    &format!("ship {} core stat bonus {}", ship.id, modifier.stat),
+                    modifier.bonus,
+                )?;
+                validate_nonnegative_finite(
+                    &format!("ship {} core stat threshold {}", ship.id, modifier.stat),
+                    modifier.threshold,
+                )?;
+            }
         }
         for officer in &self.officers {
+            validate_nonnegative_finite(
+                &format!("officer {} core_attack", officer.id),
+                officer.core_attack,
+            )?;
+            validate_nonnegative_finite(
+                &format!("officer {} core_defense", officer.id),
+                officer.core_defense,
+            )?;
+            validate_nonnegative_finite(
+                &format!("officer {} core_health", officer.id),
+                officer.core_health,
+            )?;
             validate_nonnegative_finite(
                 &format!("officer {} attack_bonus", officer.id),
                 officer.attack_bonus,
@@ -419,6 +504,31 @@ impl StaticCatalog {
                 &format!("officer {} rep_bonus", officer.id),
                 officer.rep_bonus,
             )?;
+        }
+        for (level, rarity_multipliers) in &self.officer_core_stat_multipliers {
+            if *level == 0 {
+                return Err(StaticCatalogError::InvalidData(
+                    "officer core stat multiplier level must be positive".to_string(),
+                ));
+            }
+            for (rarity, multiplier) in rarity_multipliers {
+                validate_nonnegative_finite(
+                    &format!("officer core stat multiplier level {level} rarity {rarity}"),
+                    *multiplier,
+                )?;
+            }
+        }
+        for (stat, thresholds) in &self.officer_core_stat_thresholds {
+            for threshold in thresholds {
+                validate_nonnegative_finite(
+                    &format!("officer core stat threshold {stat}"),
+                    threshold.threshold,
+                )?;
+                validate_nonnegative_finite(
+                    &format!("officer core stat bonus {stat}"),
+                    threshold.bonus,
+                )?;
+            }
         }
         Ok(())
     }

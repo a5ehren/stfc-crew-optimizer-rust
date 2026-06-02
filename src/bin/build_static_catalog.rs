@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use stfc_crew_optimizer_rust::core::static_catalog::{OfficerSpec, ShipSpec, TargetSpec};
+use stfc_crew_optimizer_rust::core::static_catalog::{
+    CoreStatModifier, CoreStatThreshold, OfficerSpec, ShipSpec, TargetSpec,
+};
 use stfc_crew_optimizer_rust::core::stfc_localization::{
     StfcLanguage, StfcLocalization, StfcLocalizationClient,
 };
@@ -21,6 +23,10 @@ struct CompactCatalog {
     officers: Vec<OfficerSpec>,
     #[serde(default)]
     non_crew_officer_ids: Vec<String>,
+    #[serde(default)]
+    officer_core_stat_multipliers: BTreeMap<u32, BTreeMap<String, f64>>,
+    #[serde(default)]
+    officer_core_stat_thresholds: BTreeMap<String, Vec<CoreStatThreshold>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +52,10 @@ struct OptimizerCatalogOverlay {
     officers: Vec<OfficerSpec>,
     #[serde(default)]
     non_crew_officer_ids: Vec<String>,
+    #[serde(default)]
+    officer_core_stat_multipliers: BTreeMap<u32, BTreeMap<String, f64>>,
+    #[serde(default)]
+    officer_core_stat_thresholds: BTreeMap<String, Vec<CoreStatThreshold>>,
 }
 
 struct BuildArgs {
@@ -99,6 +109,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ships: Vec::new(),
         officers: Vec::new(),
         non_crew_officer_ids: Vec::new(),
+        officer_core_stat_multipliers: BTreeMap::new(),
+        officer_core_stat_thresholds: BTreeMap::new(),
     };
     let mut stats = GenerationStats::default();
     let localization = load_localization_index(&args)?;
@@ -118,6 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     add_hostile_targets_from_decoded(&mut catalog, decoded_dir, &localization, &mut stats)?;
     add_officers_from_decoded(&mut catalog, decoded_dir, &localization, &mut stats)?;
+    add_officer_core_stat_tables(&mut catalog, decoded_dir)?;
     apply_optimizer_overlay(&mut catalog, decoded_dir)?;
 
     let json = serde_json::to_string_pretty(&catalog)?;
@@ -290,6 +303,91 @@ fn add_officers_from_decoded(
     Ok(())
 }
 
+fn add_officer_core_stat_tables(
+    catalog: &mut CompactCatalog,
+    decoded_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let core_stat_specs = read_optional_object(
+        &decoded_dir.join("OfficerCoreStatSpecs.json"),
+        "OfficerCoreStatSpecs.json",
+        "officerCoreStatSpecs",
+    )?;
+    let mut multipliers = BTreeMap::new();
+    for (fallback_level, spec) in &core_stat_specs {
+        let level = scalar_u32(spec.get("level"))
+            .or_else(|| fallback_level.parse::<u32>().ok())
+            .unwrap_or_default();
+        if level == 0 {
+            continue;
+        }
+        let Some(stats) = spec.get("stats").and_then(Value::as_object) else {
+            continue;
+        };
+        let rarity_multipliers = stats
+            .iter()
+            .filter_map(|(rarity, value)| Some((rarity.clone(), scalar_f64(Some(value))?)))
+            .collect::<BTreeMap<_, _>>();
+        if !rarity_multipliers.is_empty() {
+            multipliers.insert(level, rarity_multipliers);
+        }
+    }
+    if !multipliers.is_empty() {
+        catalog.officer_core_stat_multipliers = multipliers;
+    }
+
+    let threshold_specs = read_optional_object(
+        &decoded_dir.join("OfficerCoreStatThresholdsSpecs.json"),
+        "OfficerCoreStatThresholdsSpecs.json",
+        "officerCoreStatThresholds",
+    )?;
+    let mut thresholds_by_stat = BTreeMap::new();
+    for (fallback_stat, spec) in &threshold_specs {
+        let stat_key = spec
+            .get("coreStatType")
+            .and_then(Value::as_str)
+            .and_then(officer_core_stat_key)
+            .or_else(|| officer_core_stat_key(fallback_stat));
+        let Some(stat_key) = stat_key else {
+            continue;
+        };
+        let Some(raw_thresholds) = spec.get("thresholds") else {
+            continue;
+        };
+        let mut thresholds = if let Some(raw_thresholds) = raw_thresholds.as_object() {
+            raw_thresholds
+                .iter()
+                .filter_map(|(threshold, bonus)| {
+                    Some(CoreStatThreshold {
+                        threshold: threshold.parse().ok()?,
+                        bonus: scalar_f64(Some(bonus))?,
+                    })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            raw_thresholds
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|threshold| {
+                    Some(CoreStatThreshold {
+                        threshold: scalar_f64(threshold.get("statTotal"))?,
+                        bonus: scalar_f64(threshold.get("statBonus"))?,
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        thresholds.sort_by(|a, b| a.threshold.total_cmp(&b.threshold));
+        if !thresholds.is_empty() {
+            thresholds_by_stat.insert(stat_key.to_string(), thresholds);
+        }
+    }
+    if !thresholds_by_stat.is_empty() {
+        catalog.officer_core_stat_thresholds = thresholds_by_stat;
+    }
+
+    Ok(())
+}
+
 fn read_optional_object(
     path: &Path,
     file_name: &str,
@@ -432,6 +530,12 @@ fn apply_optimizer_overlay(
     if !overlay.non_crew_officer_ids.is_empty() {
         catalog.non_crew_officer_ids = overlay.non_crew_officer_ids;
     }
+    if !overlay.officer_core_stat_multipliers.is_empty() {
+        catalog.officer_core_stat_multipliers = overlay.officer_core_stat_multipliers;
+    }
+    if !overlay.officer_core_stat_thresholds.is_empty() {
+        catalog.officer_core_stat_thresholds = overlay.officer_core_stat_thresholds;
+    }
     Ok(())
 }
 
@@ -501,6 +605,7 @@ fn target_from_hull(
         faction_reputation: 100.0,
         ship_slots,
         specialty_ship_id: None,
+        specialty_ship_ids: Vec::new(),
         portrait_path: None,
         portrait_art_id,
         portrait_internal_id: None,
@@ -554,12 +659,29 @@ fn ship_from_hull(
         defense: nonzero_or(component_stats.defense, rating * 0.05),
         hull: nonzero_or(component_stats.hull, rating * 0.4),
         specialty_target_ids: Vec::new(),
+        core_stat_modifiers: core_stat_modifiers_from_hull(hull),
         portrait_path: None,
         portrait_art_id,
         portrait_internal_id: Some(id),
         portrait_asset_name: None,
         portrait_identifier: None,
     })
+}
+
+fn core_stat_modifiers_from_hull(hull: &Value) -> Vec<CoreStatModifier> {
+    hull.get("coreStatModifiers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|modifier| {
+            let stat = modifier.get("type").and_then(Value::as_str)?;
+            Some(CoreStatModifier {
+                stat: stat.to_string(),
+                bonus: scalar_f64(modifier.get("bonus")).unwrap_or_default(),
+                threshold: scalar_f64(modifier.get("threshold")).unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Default)]
@@ -653,9 +775,8 @@ fn apply_specialty_counters(catalog: &mut CompactCatalog, counter_index: &Specia
         let Some(ship_ids) = counter_index.target_ship_ids.get(&target.id) else {
             continue;
         };
-        if ship_ids.len() == 1 {
-            target.specialty_ship_id = ship_ids.first().cloned();
-        }
+        target.specialty_ship_ids = ship_ids.clone();
+        target.specialty_ship_id = ship_ids.first().cloned();
     }
 
     for ship in &mut catalog.ships {
@@ -756,6 +877,14 @@ fn officer_from_spec(
         id: id.clone(),
         display_name,
         loca_id,
+        rarity: officer
+            .get("rarity")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        core_attack: attack,
+        core_defense: defense,
+        core_health: health,
         attack_bonus: attack / 100.0,
         defense_bonus: (defense + health) / 200.0,
         loot_bonus: ability_bonuses.loot,
@@ -1146,6 +1275,23 @@ fn scalar_f64(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn scalar_u32(value: Option<&Value>) -> Option<u32> {
+    match value? {
+        Value::Number(number) => number.as_u64().and_then(|value| u32::try_from(value).ok()),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn officer_core_stat_key(value: &str) -> Option<&'static str> {
+    match value {
+        "1" | "OFFICERCORESTATTYPE_ATTACK" | "ATTACK" => Some("1"),
+        "2" | "OFFICERCORESTATTYPE_DEFENSE" | "DEFENSE" => Some("2"),
+        "3" | "OFFICERCORESTATTYPE_HEALTH" | "HEALTH" => Some("3"),
         _ => None,
     }
 }

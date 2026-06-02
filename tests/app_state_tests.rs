@@ -256,6 +256,8 @@ fn empty_catalog() -> StaticCatalog {
         ships: Vec::new(),
         officers: Vec::new(),
         non_crew_officer_ids: Vec::new(),
+        officer_core_stat_multipliers: BTreeMap::new(),
+        officer_core_stat_thresholds: BTreeMap::new(),
     }
 }
 
@@ -300,6 +302,7 @@ fn optimizer_catalog() -> StaticCatalog {
         faction_reputation: 75.0,
         ship_slots: 1,
         specialty_ship_id: Some("ship-botany-bay".to_string()),
+        specialty_ship_ids: vec!["ship-botany-bay".to_string()],
         portrait_path: None,
         portrait_art_id: None,
         portrait_internal_id: None,
