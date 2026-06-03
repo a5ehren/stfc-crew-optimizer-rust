@@ -168,6 +168,35 @@ fn missing_ability_effects_fail_closed() {
 }
 
 #[test]
+fn empty_ability_effect_rows_fail_closed() {
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
+    let bridge = officer(
+        "bridge",
+        "Empty Ability",
+        None,
+        Some("side-empty-effects"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect_err("empty ability rows fail closed");
+
+    assert_eq!(
+        error,
+        EffectSupportError::MissingAbilityEffects {
+            ability_id: "side-empty-effects".to_string(),
+        }
+    );
+}
+
+#[test]
 fn ranked_effect_values_fail_closed_for_invalid_rank_inputs() {
     let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
     let mut rank_zero = officer(
@@ -346,6 +375,7 @@ const COMBAT_EFFECT_FIXTURE: &str = r#"{
       "values": [1.0],
       "show_percentage": true
     }],
+    "side-empty-effects": [],
     "side-empty-values": [{
       "source_id": "side-empty-values",
       "source_name": "Empty Values",

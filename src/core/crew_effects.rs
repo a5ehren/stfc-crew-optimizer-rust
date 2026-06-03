@@ -83,6 +83,11 @@ pub fn evaluate_crew_effects(
                 ability_id: ability_id.clone(),
             });
         };
+        if effects.is_empty() {
+            return Err(EffectSupportError::MissingAbilityEffects {
+                ability_id: ability_id.clone(),
+            });
+        }
 
         for effect in effects {
             apply_direct_effect(&mut state, objective, member.officer.rank, effect)?;
