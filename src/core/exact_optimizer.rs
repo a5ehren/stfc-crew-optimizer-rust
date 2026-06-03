@@ -7,7 +7,8 @@ use std::{
 use crate::core::combat_modifiers::ModifierTotals;
 use crate::core::combat_static_catalog::{CombatStaticCatalog, CombatStaticShip};
 use crate::core::crew_effects::{
-    evaluate_crew_effects, CrewEffectState, CrewMemberEffectInput, EffectSupportError, OfficerRole,
+    evaluate_crew_effects, ConditionProbabilities, CrewEffectState, CrewMemberEffectInput,
+    EffectSupportError, OfficerRole,
 };
 use crate::core::optimizer::{
     CombatProjection, CrewSet, ExactnessStatus, Objective, OptimizationAudit, OptimizationReport,
@@ -25,6 +26,12 @@ use crate::core::static_catalog::{StaticCatalog, TargetSpec};
 const EXACT_MAX_COMBAT_PROJECTION_ROUNDS: u32 = 100;
 const EXACT_BELOW_DECK_SLOTS: usize = 2;
 const EXACT_ADVISORY_THRESHOLD_MS: u128 = 15_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EffectCacheKey {
+    modifiers: [u64; 31],
+    burning_enemy: u64,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExactShipCandidate {
@@ -57,6 +64,64 @@ pub struct BelowDeckSearchResult {
     pub score: f64,
     pub branches_evaluated: usize,
     pub branches_pruned: usize,
+}
+
+pub fn advisory_threshold_crossed(elapsed_ms: u128) -> bool {
+    elapsed_ms >= EXACT_ADVISORY_THRESHOLD_MS
+}
+
+pub fn normalized_effect_cache_key(
+    modifiers: ModifierTotals,
+    conditions: ConditionProbabilities,
+) -> EffectCacheKey {
+    EffectCacheKey {
+        modifiers: modifier_totals_cache_key(modifiers),
+        burning_enemy: f64_cache_bits(conditions.burning_enemy),
+    }
+}
+
+fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
+    [
+        f64_cache_bits(modifiers.all_damage),
+        f64_cache_bits(modifiers.shot_count),
+        f64_cache_bits(modifiers.all_load_speed),
+        f64_cache_bits(modifiers.all_reload_speed),
+        f64_cache_bits(modifiers.accuracy),
+        f64_cache_bits(modifiers.armor_piercing),
+        f64_cache_bits(modifiers.shield_piercing),
+        f64_cache_bits(modifiers.dodge),
+        f64_cache_bits(modifiers.armor),
+        f64_cache_bits(modifiers.shield),
+        f64_cache_bits(modifiers.all_piercing),
+        f64_cache_bits(modifiers.all_defense),
+        f64_cache_bits(modifiers.shield_mitigation),
+        f64_cache_bits(modifiers.shield_bypass),
+        f64_cache_bits(modifiers.hull_hp),
+        f64_cache_bits(modifiers.shield_hp),
+        f64_cache_bits(modifiers.crit_chance),
+        f64_cache_bits(modifiers.crit_modifier),
+        f64_cache_bits(modifiers.shield_repair),
+        f64_cache_bits(modifiers.hull_repair),
+        f64_cache_bits(modifiers.officer_attack),
+        f64_cache_bits(modifiers.officer_defense),
+        f64_cache_bits(modifiers.officer_health),
+        f64_cache_bits(modifiers.officer_all),
+        f64_cache_bits(modifiers.wave_defense_damage),
+        f64_cache_bits(modifiers.shield_regen_time),
+        f64_cache_bits(modifiers.isolytic_damage),
+        f64_cache_bits(modifiers.isolytic_defense),
+        f64_cache_bits(modifiers.apex_barrier),
+        f64_cache_bits(modifiers.hyperthermic_stabilizer),
+        f64_cache_bits(modifiers.hyperthermic_decay),
+    ]
+}
+
+fn f64_cache_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        value.to_bits()
+    }
 }
 
 pub fn optimize_exact_with_combat(
@@ -245,7 +310,7 @@ pub fn solve_exact_below_deck(
         officers,
         score: search.best_score.unwrap_or(0.0),
         branches_evaluated: search.branches_evaluated,
-        branches_pruned: 0,
+        branches_pruned: search.branches_pruned,
     })
 }
 
@@ -278,6 +343,7 @@ fn search_ship_crews(
     audit: &mut OptimizationAudit,
 ) -> Result<Option<OptimizationResult>, EffectSupportError> {
     let mut best = None;
+    let mut projection_cache = BTreeMap::new();
 
     for captain in &pools.captains {
         for first_index in 0..pools.bridge.len() {
@@ -331,6 +397,8 @@ fn search_ship_crews(
                             first,
                             second,
                             below_deck,
+                            &mut projection_cache,
+                            audit,
                         )?
                         else {
                             return Ok(());
@@ -394,6 +462,8 @@ fn score_full_candidate(
     first_bridge: &OwnedOfficer,
     second_bridge: &OwnedOfficer,
     below_deck: Vec<OwnedOfficer>,
+    projection_cache: &mut BTreeMap<EffectCacheKey, Option<CombatProjection>>,
+    audit: &mut OptimizationAudit,
 ) -> Result<Option<OptimizationResult>, EffectSupportError> {
     let members = crew_effect_members(captain, first_bridge, second_bridge, &below_deck);
     let effects = evaluate_crew_effects(combat_catalog, objective, &members)?;
@@ -408,10 +478,13 @@ fn score_full_candidate(
         second_bridge,
         &below_deck,
     );
-    let Some(mut projection) = combat_projection_for_exact_candidate(
+    let Some(mut projection) = cached_combat_projection_for_exact_candidate(
+        projection_cache,
+        audit,
         target_ship,
         player_profile,
         crew_modifiers,
+        effects.conditions,
         battle_class,
     ) else {
         return Ok(None);
@@ -439,6 +512,32 @@ fn score_full_candidate(
         ],
         confidence: "exact".to_string(),
     }))
+}
+
+fn cached_combat_projection_for_exact_candidate(
+    projection_cache: &mut BTreeMap<EffectCacheKey, Option<CombatProjection>>,
+    audit: &mut OptimizationAudit,
+    target_ship: &CombatStaticShip,
+    player_profile: &PlayerShipProfile,
+    modifier_totals: ModifierTotals,
+    conditions: ConditionProbabilities,
+    battle_class: ProjectionBattleClass,
+) -> Option<CombatProjection> {
+    let cache_key = normalized_effect_cache_key(modifier_totals, conditions);
+    if let Some(cached) = projection_cache.get(&cache_key) {
+        audit.projection_cache.hits += 1;
+        return *cached;
+    }
+
+    audit.projection_cache.misses += 1;
+    let computed = combat_projection_for_exact_candidate(
+        target_ship,
+        player_profile,
+        modifier_totals,
+        battle_class,
+    );
+    projection_cache.insert(cache_key, computed);
+    computed
 }
 
 fn add_core_stat_threshold_modifiers(
@@ -729,7 +828,7 @@ fn unavailable_report(
 
 fn finalize_audit(audit: &mut OptimizationAudit, started: Instant) {
     audit.elapsed_ms = started.elapsed().as_millis();
-    audit.advisory_threshold_crossed = audit.elapsed_ms >= EXACT_ADVISORY_THRESHOLD_MS;
+    audit.advisory_threshold_crossed = advisory_threshold_crossed(audit.elapsed_ms);
     if audit.advisory_threshold_crossed
         && !audit
             .notes
@@ -852,6 +951,7 @@ struct BelowDeckSearchState<'a> {
     best_officers: Option<Vec<OwnedOfficer>>,
     best_score: Option<f64>,
     branches_evaluated: usize,
+    branches_pruned: usize,
 }
 
 impl<'a> BelowDeckSearchState<'a> {
@@ -861,10 +961,11 @@ impl<'a> BelowDeckSearchState<'a> {
             best_officers: None,
             best_score: None,
             branches_evaluated: 0,
+            branches_pruned: 0,
         }
     }
 
-    fn evaluate(&mut self, selected: &[&OwnedOfficer]) -> Result<(), EffectSupportError> {
+    fn score_selected(&self, selected: &[&OwnedOfficer]) -> Result<f64, EffectSupportError> {
         let mut members = vec![
             CrewMemberEffectInput::new(self.input.captain, OfficerRole::Captain),
             CrewMemberEffectInput::new(self.input.first_bridge, OfficerRole::Bridge),
@@ -878,7 +979,11 @@ impl<'a> BelowDeckSearchState<'a> {
 
         let effects =
             evaluate_crew_effects(self.input.combat_catalog, self.input.objective, &members)?;
-        let score = effect_bound_score(self.input.objective, &effects);
+        Ok(effect_bound_score(self.input.objective, &effects))
+    }
+
+    fn evaluate(&mut self, selected: &[&OwnedOfficer]) -> Result<(), EffectSupportError> {
+        let score = self.score_selected(selected)?;
         let officers = selected
             .iter()
             .map(|officer| (*officer).clone())
@@ -911,6 +1016,30 @@ fn enumerate_below_deck_combinations<'a>(
     }
 
     let remaining_slots = slots - selected.len();
+    if search.best_score.is_some()
+        && remaining_candidates_have_static_only_bound(
+            search.input.combat_catalog,
+            candidates,
+            start,
+        )
+    {
+        let current_score = search.score_selected(selected)?;
+        let optimistic_score = optimistic_remaining_score(
+            search.input.objective,
+            current_score,
+            candidates,
+            start,
+            remaining_slots,
+        );
+        if search
+            .best_score
+            .is_some_and(|best_score| optimistic_score < best_score)
+        {
+            search.branches_pruned += 1;
+            return Ok(());
+        }
+    }
+
     let last_start = candidates.len().saturating_sub(remaining_slots);
     for index in start..=last_start {
         selected.push(candidates[index]);
@@ -919,6 +1048,43 @@ fn enumerate_below_deck_combinations<'a>(
     }
 
     Ok(())
+}
+
+fn remaining_candidates_have_static_only_bound(
+    _combat_catalog: &CombatStaticCatalog,
+    candidates: &[&OwnedOfficer],
+    start: usize,
+) -> bool {
+    candidates[start..]
+        .iter()
+        .all(|officer| officer.spec.below_deck_ability_id.is_none())
+}
+
+fn optimistic_remaining_score(
+    objective: Objective,
+    current_score: f64,
+    candidates: &[&OwnedOfficer],
+    start: usize,
+    slots_left: usize,
+) -> f64 {
+    let mut bonuses = candidates[start..]
+        .iter()
+        .map(|officer| {
+            officer.spec.attack_bonus.max(0.0)
+                + officer.spec.defense_bonus.max(0.0)
+                + officer.spec.loot_bonus.max(0.0)
+                + officer.spec.rep_bonus.max(0.0)
+                + officer.spec.core_attack.max(0.0)
+                + officer.spec.core_defense.max(0.0)
+                + officer.spec.core_health.max(0.0)
+        })
+        .collect::<Vec<_>>();
+    bonuses.sort_by(|left, right| right.total_cmp(left));
+    let remaining = bonuses.into_iter().take(slots_left).sum::<f64>();
+    match objective {
+        Objective::KillsPerHull => current_score + remaining,
+        _ => current_score + remaining,
+    }
 }
 
 fn officer_list_order(left: &[OwnedOfficer], right: &[OwnedOfficer]) -> Ordering {

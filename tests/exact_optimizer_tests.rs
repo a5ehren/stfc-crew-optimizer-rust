@@ -2,8 +2,9 @@ use serde_json::json;
 use stfc_crew_optimizer_rust::core::combat_modifiers::ModifierTotals;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::exact_optimizer::{
-    bridge_combination_count, exact_role_pools, optimize_exact_with_combat,
-    select_exact_ship_candidates, solve_exact_below_deck, BelowDeckSearchInput,
+    advisory_threshold_crossed, bridge_combination_count, exact_role_pools,
+    normalized_effect_cache_key, optimize_exact_with_combat, select_exact_ship_candidates,
+    solve_exact_below_deck, BelowDeckSearchInput,
 };
 use stfc_crew_optimizer_rust::core::optimizer::{
     ExactnessStatus, Objective, OptimizationAudit, OptimizationRequest, ProjectionCacheAudit,
@@ -288,6 +289,25 @@ fn exact_search_scores_all_below_deck_combinations_with_projection() {
         .map(|officer| officer.officer_id.as_str())
         .collect::<Vec<_>>();
     assert!(below_deck_ids.contains(&"below-shots"));
+}
+
+#[test]
+fn advisory_threshold_is_reported_without_stopping_exactness() {
+    assert!(!advisory_threshold_crossed(14_999));
+    assert!(advisory_threshold_crossed(15_000));
+}
+
+#[test]
+fn effect_cache_key_matches_equivalent_modifier_states() {
+    let mut left = ModifierTotals::default();
+    let mut right = ModifierTotals::default();
+    left.all_damage = -0.0;
+    right.all_damage = 0.0;
+
+    assert_eq!(
+        normalized_effect_cache_key(left, Default::default()),
+        normalized_effect_cache_key(right, Default::default())
+    );
 }
 
 fn ship_policy_snapshot(include_counter: bool) -> RawSnapshot {
