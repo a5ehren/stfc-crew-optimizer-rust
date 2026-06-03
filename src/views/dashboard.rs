@@ -133,8 +133,7 @@ pub fn Dashboard() -> Element {
             .then_with(|| a.id.cmp(&b.id))
     });
     let selected_family_id = selected_family_id_signal()
-        .filter(|family_id| target_families.iter().any(|family| family.id == *family_id))
-        .or_else(|| target_families.first().map(|family| family.id.clone()));
+        .filter(|family_id| target_families.iter().any(|family| family.id == *family_id));
     let selected_family = selected_family_id
         .as_ref()
         .and_then(|family_id| {
@@ -227,7 +226,11 @@ pub fn Dashboard() -> Element {
                             selected_target_id: selected_id,
                             objective: objective(),
                             report,
-                            on_query: move |value: String| target_query.set(value),
+                            on_query: move |value: String| {
+                                target_query.set(value);
+                                selected_family_id_signal.set(None);
+                                selected_target_id_signal.set(None);
+                            },
                             on_select_family: move |family_id: String| {
                                 selected_family_id_signal.set(Some(family_id));
                                 selected_target_id_signal.set(None);

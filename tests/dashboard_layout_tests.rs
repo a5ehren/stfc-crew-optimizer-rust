@@ -154,6 +154,21 @@ fn lower_decks_theme_assets_are_scoped_to_dashboard() {
 }
 
 #[test]
+fn dashboard_requires_affirmative_target_selection_after_search_input() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dashboard = std::fs::read_to_string(manifest_dir.join("src/views/dashboard.rs"))
+        .expect("read dashboard view");
+
+    assert!(dashboard.contains("on_query: move |value: String| {"));
+    assert!(dashboard.contains("target_query.set(value);"));
+    assert!(dashboard.contains("selected_family_id_signal.set(None);"));
+    assert!(dashboard.contains("selected_target_id_signal.set(None);"));
+    assert!(!dashboard.contains(
+        ".or_else(|| target_families.first().map(|family| family.id.clone()))"
+    ));
+}
+
+#[test]
 fn app_imports_upstream_component_module_and_theme() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let main_rs = std::fs::read_to_string(manifest_dir.join("src/main.rs")).expect("read main");
