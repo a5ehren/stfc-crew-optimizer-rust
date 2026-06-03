@@ -59,6 +59,10 @@ pub struct TargetSpec {
     pub faction: String,
     #[serde(default)]
     pub hull_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub faction_filter_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub faction_filter_label: String,
     #[serde(default)]
     pub attack: f64,
     #[serde(default)]
@@ -144,6 +148,24 @@ pub struct OfficerSpec {
     #[serde(default)]
     pub rep_bonus: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captain_ability_id: Option<String>,
+    #[serde(default)]
+    pub captain_ability_pvp_only: bool,
+    #[serde(default)]
+    pub captain_ability_non_combat_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub officer_ability_id: Option<String>,
+    #[serde(default)]
+    pub officer_ability_pvp_only: bool,
+    #[serde(default)]
+    pub officer_ability_non_combat_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below_deck_ability_id: Option<String>,
+    #[serde(default)]
+    pub below_deck_ability_pvp_only: bool,
+    #[serde(default)]
+    pub below_deck_ability_non_combat_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait_art_id: Option<String>,
@@ -178,6 +200,10 @@ pub struct TargetFamily {
     pub target_class: String,
     pub faction: String,
     pub hull_type: String,
+    pub faction_filter_id: String,
+    pub faction_filter_label: String,
+    pub target_type_filter_id: String,
+    pub target_type_filter_label: String,
     pub portrait_path: Option<String>,
     pub levels: Vec<TargetLevelOption>,
 }
@@ -187,6 +213,18 @@ pub struct TargetLevelOption {
     pub target_id: String,
     pub level: u32,
     pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetFilterOption {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetFilterOptions {
+    pub factions: Vec<TargetFilterOption>,
+    pub target_types: Vec<TargetFilterOption>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -286,12 +324,29 @@ impl StaticCatalog {
     }
 
     pub fn search_target_families(&self, query: &str) -> Vec<TargetFamily> {
+        self.search_target_families_filtered(query, "all", "all")
+    }
+
+    pub fn search_target_families_filtered(
+        &self,
+        query: &str,
+        faction_filter_id: &str,
+        target_type_filter_id: &str,
+    ) -> Vec<TargetFamily> {
         let query = query.trim().to_lowercase();
         let mut families = BTreeMap::<String, TargetFamily>::new();
 
         for target in &self.targets {
             let family_name = target_family_name(target);
             if !query.is_empty() && !family_name.to_lowercase().contains(&query) {
+                continue;
+            }
+            let faction_filter = target_faction_filter(target);
+            if faction_filter_id != "all" && faction_filter.id != faction_filter_id {
+                continue;
+            }
+            let target_type_filter = target_type_filter(target);
+            if target_type_filter_id != "all" && target_type_filter.id != target_type_filter_id {
                 continue;
             }
 
@@ -305,6 +360,10 @@ impl StaticCatalog {
                     target_class: target.target_class.clone(),
                     faction: target.faction.clone(),
                     hull_type: target.hull_type.clone(),
+                    faction_filter_id: faction_filter.id.clone(),
+                    faction_filter_label: faction_filter.label.clone(),
+                    target_type_filter_id: target_type_filter.id.clone(),
+                    target_type_filter_label: target_type_filter.label.clone(),
                     portrait_path: target.portrait_path.clone(),
                     levels: Vec::new(),
                 });
@@ -336,6 +395,34 @@ impl StaticCatalog {
                 .then_with(|| a.id.cmp(&b.id))
         });
         matches
+    }
+
+    pub fn target_filter_options(&self) -> TargetFilterOptions {
+        let mut factions = BTreeMap::<String, String>::new();
+        let mut target_types = BTreeMap::<String, String>::new();
+
+        for target in &self.targets {
+            let faction = target_faction_filter(target);
+            factions.entry(faction.id).or_insert(faction.label);
+
+            let target_type = target_type_filter(target);
+            if is_selectable_target_type(&target_type.id) {
+                target_types
+                    .entry(target_type.id)
+                    .or_insert(target_type.label);
+            }
+        }
+
+        TargetFilterOptions {
+            factions: factions
+                .into_iter()
+                .map(|(id, label)| TargetFilterOption { id, label })
+                .collect(),
+            target_types: target_types
+                .into_iter()
+                .map(|(id, label)| TargetFilterOption { id, label })
+                .collect(),
+        }
     }
 
     pub fn target_by_id(&self, target_id: &str) -> Option<&TargetSpec> {
@@ -605,6 +692,69 @@ fn target_level_label(target: &TargetSpec) -> String {
     } else {
         format!("Level {}", target.level)
     }
+}
+
+fn target_faction_filter(target: &TargetSpec) -> TargetFilterOption {
+    let id = target.faction_filter_id.trim();
+    if !id.is_empty() {
+        let label = target.faction_filter_label.trim();
+        return TargetFilterOption {
+            id: id.to_string(),
+            label: if label.is_empty() {
+                humanize_filter_label(id)
+            } else {
+                label.to_string()
+            },
+        };
+    }
+
+    generic_target_filter_option()
+}
+
+fn generic_target_filter_option() -> TargetFilterOption {
+    TargetFilterOption {
+        id: "generic".to_string(),
+        label: "Generic".to_string(),
+    }
+}
+
+fn target_type_filter(target: &TargetSpec) -> TargetFilterOption {
+    let id = target.hull_type.trim().to_lowercase();
+    let id = if id.is_empty() {
+        "unknown".to_string()
+    } else {
+        id
+    };
+
+    TargetFilterOption {
+        label: humanize_filter_label(&id),
+        id,
+    }
+}
+
+fn is_selectable_target_type(target_type_id: &str) -> bool {
+    matches!(
+        target_type_id,
+        "armada" | "battleship" | "explorer" | "interceptor" | "survey"
+    )
+}
+
+fn humanize_filter_label(value: &str) -> String {
+    value
+        .split(|ch: char| ch == '-' || ch == '_' || ch.is_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            let Some(first) = chars.next() else {
+                return String::new();
+            };
+            let mut word = String::new();
+            word.extend(first.to_uppercase());
+            word.push_str(&chars.as_str().to_lowercase());
+            word
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn infer_target_family_name(display_name: &str, level: u32) -> String {

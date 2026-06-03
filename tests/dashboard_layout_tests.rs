@@ -163,9 +163,41 @@ fn dashboard_requires_affirmative_target_selection_after_search_input() {
     assert!(dashboard.contains("target_query.set(value);"));
     assert!(dashboard.contains("selected_family_id_signal.set(None);"));
     assert!(dashboard.contains("selected_target_id_signal.set(None);"));
-    assert!(!dashboard.contains(
-        ".or_else(|| target_families.first().map(|family| family.id.clone()))"
-    ));
+    assert!(
+        !dashboard.contains(".or_else(|| target_families.first().map(|family| family.id.clone()))")
+    );
+}
+
+#[test]
+fn dashboard_renders_target_filter_controls_and_clears_selection_on_filter_changes() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dashboard = std::fs::read_to_string(manifest_dir.join("src/views/dashboard.rs"))
+        .expect("read dashboard view");
+    let app_state = std::fs::read_to_string(manifest_dir.join("src/core/app_state.rs"))
+        .expect("read app state");
+    let css = std::fs::read_to_string(manifest_dir.join("assets/styling/dashboard.css"))
+        .expect("read dashboard styles");
+
+    assert!(
+        dashboard.contains("let mut selected_faction_filter = use_signal(|| \"all\".to_string());")
+    );
+    assert!(
+        dashboard.contains("let mut selected_type_filter = use_signal(|| \"all\".to_string());")
+    );
+    assert!(dashboard.contains("let target_filter_options = app.target_filter_options();"));
+    assert!(dashboard.contains("app.search_target_families_filtered("));
+    assert!(dashboard.contains("class: \"target-filter-row\""));
+    assert!(dashboard.contains("class: \"target-faction-select\""));
+    assert!(dashboard.contains("class: \"target-type-select\""));
+    assert!(dashboard.contains("on_faction_filter: move |filter_id: String| {"));
+    assert!(dashboard.contains("selected_faction_filter.set(filter_id);"));
+    assert!(dashboard.contains("on_type_filter: move |filter_id: String| {"));
+    assert!(dashboard.contains("selected_type_filter.set(filter_id);"));
+    assert!(app_state.contains("pub fn target_filter_options(&self)"));
+    assert!(app_state.contains("pub fn search_target_families_filtered("));
+    assert!(css.contains(".target-filter-row"));
+    assert!(css.contains(".dashboard-shell .target-faction-select"));
+    assert!(css.contains(".dashboard-shell .target-type-select"));
 }
 
 #[test]

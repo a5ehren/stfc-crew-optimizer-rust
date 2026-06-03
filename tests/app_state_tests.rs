@@ -294,6 +294,8 @@ fn optimizer_catalog() -> StaticCatalog {
         level: 39,
         faction: "orion".to_string(),
         hull_type: "explorer".to_string(),
+        faction_filter_id: String::new(),
+        faction_filter_label: String::new(),
         attack: 900.0,
         defense: 700.0,
         hull: 2600.0,

@@ -459,7 +459,85 @@ fn optimizer_bounds_large_synced_roster() {
     assert!(report
         .warnings
         .iter()
-        .any(|warning| warning.contains("evaluating top 24 of 64")));
+        .any(|warning| warning.contains("evaluating top 24 of 64 eligible captain candidates")));
+}
+
+#[test]
+fn optimizer_prefilters_pvp_only_and_slotless_bridge_officers() {
+    let catalog = StaticCatalog::from_json(SLOT_FILTER_FIXTURE).expect("catalog parses");
+    let profile = PlayerProfile::from_snapshot(&slot_filter_snapshot(), &catalog);
+
+    let report = optimize(
+        &catalog,
+        &profile,
+        OptimizationRequest::new("hostile-trader-39", Objective::StandardLoot),
+    );
+
+    let result = report.results.first().expect("top result");
+    assert_eq!(result.crew.captain.display_name, "Hostile Captain");
+    assert!(!result.results_bridge_names().contains(&"PvP Captain"));
+    assert!(!result.results_bridge_names().contains(&"Mining Specialist"));
+    assert!(report
+        .results
+        .iter()
+        .all(|result| result.crew.captain.display_name != "Mining Specialist"));
+    assert!(report
+        .results
+        .iter()
+        .all(|result| !result.results_bridge_names().contains(&"Mining Specialist")));
+    assert!(report.warnings.is_empty());
+}
+
+#[test]
+fn combat_optimizer_prefilters_below_deck_officers_without_non_pvp_below_skill() {
+    let catalog = StaticCatalog::from_json(SLOT_FILTER_COMBAT_FIXTURE).expect("catalog parses");
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_FIXTURE_CATALOG).expect("combat");
+    let profile = PlayerProfile::from_snapshot(&slot_filter_combat_snapshot(), &catalog);
+    let projection_sources =
+        build_projection_sources(&slot_filter_combat_snapshot(), &combat_catalog);
+
+    let report = optimize_with_combat(
+        &catalog,
+        &combat_catalog,
+        &projection_sources,
+        ModifierTotals::default(),
+        &profile,
+        OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
+    );
+
+    let result = report.results.first().expect("top result");
+    assert_eq!(
+        result
+            .crew
+            .below_deck
+            .iter()
+            .map(|officer| officer.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Good Below"]
+    );
+    assert!(report.results.iter().all(|result| result
+        .crew
+        .below_deck
+        .iter()
+        .all(|officer| officer.display_name != "Cargo Below")));
+    assert!(report
+        .warnings
+        .iter()
+        .all(|warning| !warning.contains("below-deck candidates")));
+}
+
+trait ResultBridgeNames {
+    fn results_bridge_names(&self) -> Vec<&str>;
+}
+
+impl ResultBridgeNames for stfc_crew_optimizer_rust::core::optimizer::OptimizationResult {
+    fn results_bridge_names(&self) -> Vec<&str> {
+        self.crew
+            .officers
+            .iter()
+            .map(|officer| officer.display_name.as_str())
+            .collect()
+    }
 }
 
 fn snapshot_with_owned_fleet() -> RawSnapshot {
@@ -566,6 +644,67 @@ fn snapshot_with_nx01_and_embedded_officers(catalog: &StaticCatalog) -> RawSnaps
             })
             .collect(),
     );
+    snapshot
+}
+
+fn slot_filter_snapshot() -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-botany-bay".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-botany-bay",
+                "hull": "ship-botany-bay",
+                "level": 35,
+                "tier": 7
+            }),
+        );
+
+    for oid in ["201", "202", "203", "204", "205", "206"] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":3,"level":20}),
+            );
+    }
+
+    snapshot
+}
+
+fn slot_filter_combat_snapshot() -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-real-ship".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-real-ship",
+                "hull_id": "player-hull",
+                "tier": 1,
+                "level": 1,
+                "components": ["player-armor", "player-shield", "player-engine", "player-weapon"]
+            }),
+        );
+    for oid in ["301", "302", "303", "304", "305", "306", "307"] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":1,"level":1}),
+            );
+    }
     snapshot
 }
 
@@ -706,6 +845,108 @@ const SHIP_SIDE_COUNTER_FIXTURE: &str = r#"{
   ]
 }"#;
 
+const SLOT_FILTER_FIXTURE: &str = r#"{
+  "build_label": "slot-filter-fixture",
+  "game_data_version": "static-test-v1",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "targets": [
+    {
+      "id": "hostile-trader-39",
+      "display_name": "Orion Trader 39",
+      "class": "hostile",
+      "level": 39,
+      "faction": "orion",
+      "hull_type": "explorer",
+      "attack": 900.0,
+      "defense": 700.0,
+      "hull": 2600.0,
+      "standard_loot": 1200.0,
+      "chest_loot": 9000.0,
+      "faction_reputation": 75.0,
+      "ship_slots": 1,
+      "specialty_ship_id": "ship-botany-bay"
+    }
+  ],
+  "ships": [
+    {
+      "id": "ship-botany-bay",
+      "display_name": "Botany Bay",
+      "sync_hull_ids": ["200"],
+      "hull_type": "survey",
+      "attack": 850.0,
+      "defense": 640.0,
+      "hull": 5200.0,
+      "specialty_target_ids": ["hostile-trader-39"]
+    }
+  ],
+  "officers": [
+    {
+      "id": "201",
+      "display_name": "Hostile Captain",
+      "captain_ability_id": "cap-hostile",
+      "officer_ability_id": "side-hostile-captain",
+      "attack_bonus": 0.10,
+      "defense_bonus": 0.10,
+      "loot_bonus": 0.10,
+      "rep_bonus": 0.0
+    },
+    {
+      "id": "202",
+      "display_name": "PvP Captain",
+      "captain_ability_id": "cap-pvp",
+      "captain_ability_pvp_only": true,
+      "officer_ability_id": "side-pvp",
+      "officer_ability_pvp_only": true,
+      "attack_bonus": 0.90,
+      "defense_bonus": 0.90,
+      "loot_bonus": 0.90,
+      "rep_bonus": 0.0
+    },
+    {
+      "id": "203",
+      "display_name": "No Captain Skill",
+      "officer_ability_id": "side-hostile-no-captain",
+      "attack_bonus": 0.80,
+      "defense_bonus": 0.80,
+      "loot_bonus": 0.80,
+      "rep_bonus": 0.0
+    },
+    {
+      "id": "206",
+      "display_name": "Mining Specialist",
+      "captain_ability_id": "cap-mining",
+      "captain_ability_non_combat_only": true,
+      "officer_ability_id": "side-cargo",
+      "officer_ability_non_combat_only": true,
+      "attack_bonus": 0.95,
+      "defense_bonus": 0.95,
+      "loot_bonus": 0.95,
+      "rep_bonus": 0.0
+    },
+    {
+      "id": "204",
+      "display_name": "Hostile Side One",
+      "officer_ability_id": "side-hostile-one",
+      "attack_bonus": 0.05,
+      "defense_bonus": 0.05,
+      "loot_bonus": 0.05,
+      "rep_bonus": 0.0
+    },
+    {
+      "id": "205",
+      "display_name": "Hostile Side Two",
+      "officer_ability_id": "side-hostile-two",
+      "attack_bonus": 0.04,
+      "defense_bonus": 0.04,
+      "loot_bonus": 0.04,
+      "rep_bonus": 0.0
+    }
+  ]
+}"#;
+
 const COMBAT_OPTIMIZER_FIXTURE: &str = r#"{
   "build_label": "optimizer-combat-fixture",
   "game_data_version": "static-test-v1",
@@ -742,6 +983,97 @@ const COMBAT_OPTIMIZER_FIXTURE: &str = r#"{
     {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0},
     {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0},
     {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0}
+  ]
+}"#;
+
+const SLOT_FILTER_COMBAT_FIXTURE: &str = r#"{
+  "build_label": "slot-filter-combat-fixture",
+  "game_data_version": "static-test-v1",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "officer_core_stat_multipliers": {
+    "1": {"1": 1.0, "2": 1.0, "3": 1.0}
+  },
+  "officer_core_stat_thresholds": {
+    "3": [
+      {"threshold": 50.0, "bonus": 1.0}
+    ]
+  },
+  "targets": [
+    {
+      "id": "target-hull-hostile-hull",
+      "display_name": "Hostile 1",
+      "class": "hostile",
+      "level": 1,
+      "hull_type": "explorer",
+      "standard_loot": 100.0,
+      "chest_loot": 100.0,
+      "faction_reputation": 10.0,
+      "ship_slots": 1
+    }
+  ],
+  "ships": [
+    {
+      "id": "ship-real",
+      "display_name": "Real Ship",
+      "sync_hull_ids": ["player-hull"],
+      "hull_type": "battleship",
+      "attack": 1.0,
+      "defense": 1.0,
+      "hull": 999999.0,
+      "specialty_target_ids": [],
+      "core_stat_modifiers": [
+        {"stat": "OFFICERCORESTATTYPE_HEALTH"}
+      ]
+    }
+  ],
+  "officers": [
+    {
+      "id": "301",
+      "display_name": "Good Captain",
+      "captain_ability_id": "cap-hostile",
+      "officer_ability_id": "side-hostile-captain",
+      "core_health": 1.0
+    },
+    {
+      "id": "302",
+      "display_name": "Good Side One",
+      "officer_ability_id": "side-hostile-one",
+      "core_health": 1.0
+    },
+    {
+      "id": "303",
+      "display_name": "Good Side Two",
+      "officer_ability_id": "side-hostile-two",
+      "core_health": 1.0
+    },
+    {
+      "id": "304",
+      "display_name": "Good Below",
+      "below_deck_ability_id": "below-hostile",
+      "core_health": 60.0
+    },
+    {
+      "id": "305",
+      "display_name": "PvP Below",
+      "below_deck_ability_id": "below-pvp",
+      "below_deck_ability_pvp_only": true,
+      "core_health": 500.0
+    },
+    {
+      "id": "307",
+      "display_name": "Cargo Below",
+      "below_deck_ability_id": "below-cargo",
+      "below_deck_ability_non_combat_only": true,
+      "core_health": 700.0
+    },
+    {
+      "id": "306",
+      "display_name": "No Below Skill",
+      "core_health": 400.0
+    }
   ]
 }"#;
 

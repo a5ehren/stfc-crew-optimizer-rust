@@ -282,6 +282,179 @@ fn builder_exports_officer_core_stat_tables_for_below_deck_projection() {
 }
 
 #[test]
+fn builder_exports_officer_slot_ability_metadata_and_pvp_flags() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("OfficerSpecs.json"),
+        json!({
+            "officerSpecs": {
+                "captain-1": {
+                    "id": "captain-1",
+                    "officerType": "OFFICERTYPE_REGULAROFFICER",
+                    "captainManeuverId": "cap-hostile",
+                    "officerAbilityId": "side-pvp",
+                    "belowDecksAbilityId": "below-hostile",
+                    "idRefs": {"artId": "-1", "locaId": "54002"}
+                },
+                "captain-2": {
+                    "id": "captain-2",
+                    "officerType": "OFFICERTYPE_REGULAROFFICER",
+                    "captainManeuverId": "cap-pvp",
+                    "officerAbilityId": "side-hostile",
+                    "belowDecksAbilityId": "below-pvp",
+                    "idRefs": {"artId": "-1", "locaId": "54003"}
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("OfficerAbilityBuffSpecs.json"),
+        json!({
+            "officerAbilitySpecs": {
+                "cap-hostile": {
+                    "buffId": "cap-hostile",
+                    "modifierCode": "2",
+                    "conditionCodes": ["27", "6"],
+                    "rankedValues": [0.25],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "side-hostile": {
+                    "buffId": "side-hostile",
+                    "modifierCode": "2",
+                    "conditionCodes": ["27"],
+                    "rankedValues": [0.10],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "below-hostile": {
+                    "buffId": "below-hostile",
+                    "modifierCode": "2",
+                    "conditionCodes": ["28"],
+                    "rankedValues": [0.10],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "cap-mining": {
+                    "buffId": "cap-mining",
+                    "modifierCode": "105",
+                    "rankedValues": [0.90],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "side-cargo-capacity": {
+                    "buffId": "side-cargo-capacity",
+                    "modifierCode": "66",
+                    "rankedValues": [0.90],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "below-cargo-protection": {
+                    "buffId": "below-cargo-protection",
+                    "modifierCode": "67",
+                    "rankedValues": [0.90],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "cap-pvp": {
+                    "buffId": "cap-pvp",
+                    "modifierCode": "2",
+                    "conditionCodes": ["6"],
+                    "rankedValues": [0.90],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "side-pvp": {
+                    "buffId": "side-pvp",
+                    "modifierCode": "2",
+                    "conditionCodes": ["6"],
+                    "rankedValues": [0.90],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                },
+                "below-pvp": {
+                    "buffId": "below-pvp",
+                    "modifierCode": "2",
+                    "conditionCodes": ["6"],
+                    "rankedValues": [0.90],
+                    "op": "BUFFOPERATION_MULTIPLYADD"
+                }
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    assert_eq!(catalog["officers"][0]["captain_ability_id"], "cap-hostile");
+    assert_eq!(catalog["officers"][0]["officer_ability_id"], "side-pvp");
+    assert_eq!(
+        catalog["officers"][0]["below_deck_ability_id"],
+        "below-hostile"
+    );
+    assert_ne!(catalog["officers"][0]["captain_ability_pvp_only"], true);
+    assert_eq!(catalog["officers"][0]["officer_ability_pvp_only"], true);
+    assert_ne!(catalog["officers"][0]["below_deck_ability_pvp_only"], true);
+    assert_eq!(catalog["officers"][1]["captain_ability_id"], "cap-pvp");
+    assert_eq!(catalog["officers"][1]["officer_ability_id"], "side-hostile");
+    assert_eq!(catalog["officers"][1]["below_deck_ability_id"], "below-pvp");
+    assert_eq!(catalog["officers"][1]["captain_ability_pvp_only"], true);
+    assert_ne!(catalog["officers"][1]["officer_ability_pvp_only"], true);
+    assert_eq!(catalog["officers"][1]["below_deck_ability_pvp_only"], true);
+
+    write_json(
+        decoded_dir.join("OfficerSpecs.json"),
+        json!({
+            "officerSpecs": {
+                "economy-1": {
+                    "id": "economy-1",
+                    "officerType": "OFFICERTYPE_REGULAROFFICER",
+                    "captainManeuverId": "cap-mining",
+                    "officerAbilityId": "side-cargo-capacity",
+                    "belowDecksAbilityId": "below-cargo-protection",
+                    "idRefs": {"artId": "-1", "locaId": "54004"}
+                }
+            }
+        }),
+    );
+    let out_path = dir.path().join("economy-catalog.json");
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    assert_eq!(catalog["officers"][0]["captain_ability_id"], "cap-mining");
+    assert_eq!(
+        catalog["officers"][0]["officer_ability_id"],
+        "side-cargo-capacity"
+    );
+    assert_eq!(
+        catalog["officers"][0]["below_deck_ability_id"],
+        "below-cargo-protection"
+    );
+    assert_eq!(
+        catalog["officers"][0]["captain_ability_non_combat_only"],
+        true
+    );
+    assert_eq!(
+        catalog["officers"][0]["officer_ability_non_combat_only"],
+        true
+    );
+    assert_eq!(
+        catalog["officers"][0]["below_deck_ability_non_combat_only"],
+        true
+    );
+}
+
+#[test]
 fn builder_marks_nx01_as_xindi_hostile_counter() {
     let dir = tempfile::tempdir().expect("temp dir");
     let decoded_dir = dir.path().join("decoded-static");
@@ -450,6 +623,205 @@ fn builder_generates_specialty_counter_links_from_ship_bonus_factions() {
     assert_eq!(
         counter_ship["specialty_target_ids"],
         json!(["target-hull-200"])
+    );
+}
+
+#[test]
+fn builder_exports_target_filter_group_from_ship_bonus_faction_source() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("HullSpecs.json"),
+        json!({
+            "hullSpecs": {
+                "200": {
+                    "id": "200",
+                    "idStr": "Hull_L39_Explorer_Mar_Countered_Group_Raider",
+                    "name": "Hull_L39_Explorer_Mar_Countered_Group_Raider",
+                    "type": "HULLTYPE_EXPLORER",
+                    "factionId": "9001",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "34", "locaId": "20"},
+                    "componentDefaults": []
+                },
+                "201": {
+                    "id": "201",
+                    "idStr": "Hull_L40_Battleship_Mar_Countered_Group_Boss",
+                    "name": "Hull_L40_Battleship_Mar_Countered_Group_Boss",
+                    "type": "HULLTYPE_BATTLESHIP",
+                    "factionId": "9001",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "35", "locaId": "21"},
+                    "componentDefaults": []
+                },
+                "202": {
+                    "id": "202",
+                    "idStr": "Hull_L40_Explorer_Mar_Independent_Marauder",
+                    "name": "Hull_L40_Explorer_Mar_Independent_Marauder",
+                    "type": "HULLTYPE_EXPLORER",
+                    "factionId": "9002",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "35", "locaId": "22"},
+                    "componentDefaults": []
+                },
+                "300": {
+                    "id": "300",
+                    "idStr": "Hull_G4_Explorer_None_CounterShip",
+                    "name": "Counter Ship",
+                    "type": "HULLTYPE_EXPLORER",
+                    "ratingMax": 100000.0,
+                    "idRefs": {"artId": "36", "locaId": "23"},
+                    "componentDefaults": [],
+                    "shipBonuses": ["bonus-300"]
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("ComponentSpecs.json"),
+        json!({"componentSpecs": {}}),
+    );
+    write_json(
+        decoded_dir.join("ShipBonusBuffSpecs.json"),
+        json!({
+            "shipBonusSpecs": {
+                "bonus-300": {
+                    "attributes": {"factionId": "9001"},
+                    "conditionCodes": ["17"]
+                }
+            }
+        }),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    let targets = catalog["targets"].as_array().expect("targets");
+    let countered = targets
+        .iter()
+        .filter(|target| target["faction_filter_id"] == "countered-group")
+        .collect::<Vec<_>>();
+    let generic = targets
+        .iter()
+        .find(|target| target["id"] == "target-hull-202")
+        .expect("generic target generated");
+
+    assert_eq!(countered.len(), 2);
+    assert!(countered
+        .iter()
+        .all(|target| target["faction_filter_label"] == "Countered Group"));
+    assert!(
+        generic.get("faction_filter_id").is_none()
+            || generic["faction_filter_id"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty()
+    );
+}
+
+#[test]
+fn builder_exports_aggregation_filter_group_from_dauntless_static_counter_gap() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decoded_dir = dir.path().join("decoded-static");
+    std::fs::create_dir(&decoded_dir).expect("decoded dir");
+    write_base_static_files(&decoded_dir);
+    write_json(
+        decoded_dir.join("LocalizationCacheData.json"),
+        json!({
+            "language": "en",
+            "categories": {
+                "1": {
+                    "info": {"name": "ships"},
+                    "translations": {
+                        "82050": {"key": "82050", "text": "Aggregation Pawn"},
+                        "82051": {"key": "82051", "text": "Aggregation Capo"}
+                    }
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("HullSpecs.json"),
+        json!({
+            "hullSpecs": {
+                "200": {
+                    "id": "200",
+                    "idStr": "Hull_L45_Explorer_AGG_Common",
+                    "name": "Hull_L45_Explorer_AGG_Common",
+                    "type": "HULLTYPE_EXPLORER",
+                    "factionId": "2532010776",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "34", "locaId": "82050"},
+                    "componentDefaults": []
+                },
+                "201": {
+                    "id": "201",
+                    "idStr": "Hull_L47_Battleship_AGG_Common",
+                    "name": "Hull_L47_Battleship_AGG_Common",
+                    "type": "HULLTYPE_BATTLESHIP",
+                    "factionId": "2532010776",
+                    "ratingMax": 5000.0,
+                    "idRefs": {"artId": "35", "locaId": "82051"},
+                    "componentDefaults": []
+                },
+                "754460943": {
+                    "id": "754460943",
+                    "idStr": "Hull_G4_Destroyer_None_Dauntless",
+                    "name": "Dauntless",
+                    "type": "HULLTYPE_INTERCEPTOR",
+                    "ratingMax": 100000.0,
+                    "idRefs": {"artId": "36", "locaId": "83001"},
+                    "componentDefaults": []
+                }
+            }
+        }),
+    );
+    write_json(
+        decoded_dir.join("ComponentSpecs.json"),
+        json!({"componentSpecs": {}}),
+    );
+    let out_path = dir.path().join("catalog.json");
+
+    let status = Command::new(env!("CARGO_BIN_EXE_build_static_catalog"))
+        .arg(&decoded_dir)
+        .arg(&out_path)
+        .status()
+        .expect("run builder");
+
+    assert!(status.success());
+    let catalog: Value =
+        serde_json::from_slice(&std::fs::read(out_path).expect("read generated catalog"))
+            .expect("generated catalog parses");
+    let aggregation_targets = catalog["targets"]
+        .as_array()
+        .expect("targets")
+        .iter()
+        .filter(|target| target["faction_filter_id"] == "aggregation")
+        .collect::<Vec<_>>();
+    let dauntless = catalog["ships"]
+        .as_array()
+        .expect("ships")
+        .iter()
+        .find(|ship| ship["id"] == "754460943")
+        .expect("dauntless generated");
+
+    assert_eq!(aggregation_targets.len(), 2);
+    assert!(aggregation_targets
+        .iter()
+        .all(|target| target["faction_filter_label"] == "Aggregation"));
+    assert_eq!(
+        dauntless["specialty_target_ids"],
+        json!(["target-hull-200", "target-hull-201"])
     );
 }
 

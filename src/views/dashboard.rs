@@ -15,7 +15,9 @@ use stfc_crew_optimizer_rust::core::optimizer::{
     CrewSet, Objective, OptimizationReport, OptimizationRequest, OptimizationResult,
 };
 use stfc_crew_optimizer_rust::core::player_profile::OwnedOfficer;
-use stfc_crew_optimizer_rust::core::static_catalog::TargetFamily;
+use stfc_crew_optimizer_rust::core::static_catalog::{
+    TargetFamily, TargetFilterOption, TargetFilterOptions,
+};
 use stfc_crew_optimizer_rust::core::stfc_localization::StfcLocalizationClient;
 use stfc_crew_optimizer_rust::core::sync_config::CommunityPatchSetup;
 use stfc_crew_optimizer_rust::i18n::{GameText, Language, TextKey, Translator};
@@ -64,6 +66,8 @@ pub fn Dashboard() -> Element {
         }
     });
     let mut target_query = use_signal(String::new);
+    let mut selected_faction_filter = use_signal(|| "all".to_string());
+    let mut selected_type_filter = use_signal(|| "all".to_string());
     let mut selected_family_id_signal = use_signal(|| None::<String>);
     let mut selected_target_id_signal = use_signal(|| None::<String>);
     let mut objective = use_signal(|| Objective::StandardLoot);
@@ -117,8 +121,12 @@ pub fn Dashboard() -> Element {
         .map(|(prefix, suffix)| (prefix.to_string(), suffix.to_string()));
     let current = model();
     let query = target_query();
+    let faction_filter_id = selected_faction_filter();
+    let target_type_filter_id = selected_type_filter();
+    let target_filter_options = app.target_filter_options();
     let query_filter = query.trim().to_lowercase();
-    let mut target_families = app.search_target_families("");
+    let mut target_families =
+        app.search_target_families_filtered("", &faction_filter_id, &target_type_filter_id);
     target_families.retain(|family| {
         query_filter.is_empty()
             || game_text
@@ -220,6 +228,9 @@ pub fn Dashboard() -> Element {
                             translator,
                             game_text,
                             query,
+                            target_filter_options,
+                            selected_faction_filter: faction_filter_id,
+                            selected_type_filter: target_type_filter_id,
                             target_families,
                             selected_family,
                             selected_family_id,
@@ -228,6 +239,16 @@ pub fn Dashboard() -> Element {
                             report,
                             on_query: move |value: String| {
                                 target_query.set(value);
+                                selected_family_id_signal.set(None);
+                                selected_target_id_signal.set(None);
+                            },
+                            on_faction_filter: move |filter_id: String| {
+                                selected_faction_filter.set(filter_id);
+                                selected_family_id_signal.set(None);
+                                selected_target_id_signal.set(None);
+                            },
+                            on_type_filter: move |filter_id: String| {
+                                selected_type_filter.set(filter_id);
                                 selected_family_id_signal.set(None);
                                 selected_target_id_signal.set(None);
                             },
@@ -539,6 +560,9 @@ fn OptimizerPanel(
     translator: Translator,
     game_text: GameText,
     query: String,
+    target_filter_options: TargetFilterOptions,
+    selected_faction_filter: String,
+    selected_type_filter: String,
     target_families: Vec<TargetFamily>,
     selected_family: Option<TargetFamily>,
     selected_family_id: Option<String>,
@@ -546,6 +570,8 @@ fn OptimizerPanel(
     objective: Objective,
     report: Option<OptimizationReport>,
     on_query: EventHandler<String>,
+    on_faction_filter: EventHandler<String>,
+    on_type_filter: EventHandler<String>,
     on_select_family: EventHandler<String>,
     on_select_target: EventHandler<String>,
     on_objective: EventHandler<Objective>,
@@ -571,6 +597,14 @@ fn OptimizerPanel(
                     placeholder: "{target_search_placeholder}",
                     value: "{query}",
                     oninput: move |event: FormEvent| on_query.call(event.value()),
+                }
+                TargetFilterControls {
+                    translator,
+                    options: target_filter_options,
+                    selected_faction_filter,
+                    selected_type_filter,
+                    on_faction_filter,
+                    on_type_filter,
                 }
 
                 if target_families.is_empty() {
@@ -614,6 +648,105 @@ fn OptimizerPanel(
             }
         }
     }
+}
+
+#[component]
+fn TargetFilterControls(
+    translator: Translator,
+    options: TargetFilterOptions,
+    selected_faction_filter: String,
+    selected_type_filter: String,
+    on_faction_filter: EventHandler<String>,
+    on_type_filter: EventHandler<String>,
+) -> Element {
+    let faction_label = translator.text(TextKey::TargetFaction).to_string();
+    let type_label = translator.text(TextKey::TargetType).to_string();
+    let all_factions = translator.text(TextKey::AllFactions).to_string();
+    let all_types = translator.text(TextKey::AllTypes).to_string();
+    let faction_options = filter_options_with_all(
+        TargetFilterOption {
+            id: "all".to_string(),
+            label: all_factions,
+        },
+        options.factions,
+        translator,
+    );
+    let target_type_options = filter_options_with_all(
+        TargetFilterOption {
+            id: "all".to_string(),
+            label: all_types,
+        },
+        options.target_types,
+        translator,
+    );
+
+    rsx! {
+        div { class: "target-filter-row",
+            div { class: "target-filter-control",
+                span { class: "tile-label", "{faction_label}" }
+                Select::<String> {
+                    class: "target-faction-select",
+                    default_value: Some(selected_faction_filter),
+                    on_value_change: move |filter_id: Option<String>| {
+                        if let Some(filter_id) = filter_id {
+                            on_faction_filter.call(filter_id);
+                        }
+                    },
+                    SelectGroup {
+                        SelectGroupLabel { "{faction_label}" }
+                        for (index, option) in faction_options.iter().enumerate() {
+                            SelectOption::<String> {
+                                index,
+                                value: option.id.clone(),
+                                text_value: option.label.clone(),
+                                "{option.label}"
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "target-filter-control",
+                span { class: "tile-label", "{type_label}" }
+                Select::<String> {
+                    class: "target-type-select",
+                    default_value: Some(selected_type_filter),
+                    on_value_change: move |filter_id: Option<String>| {
+                        if let Some(filter_id) = filter_id {
+                            on_type_filter.call(filter_id);
+                        }
+                    },
+                    SelectGroup {
+                        SelectGroupLabel { "{type_label}" }
+                        for (index, option) in target_type_options.iter().enumerate() {
+                            SelectOption::<String> {
+                                index,
+                                value: option.id.clone(),
+                                text_value: option.label.clone(),
+                                "{option.label}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn filter_options_with_all(
+    all_option: TargetFilterOption,
+    mut options: Vec<TargetFilterOption>,
+    translator: Translator,
+) -> Vec<TargetFilterOption> {
+    for option in &mut options {
+        if option.id == "generic" {
+            option.label = translator.text(TextKey::GenericFaction).to_string();
+        }
+    }
+
+    let mut with_all = Vec::with_capacity(options.len() + 1);
+    with_all.push(all_option);
+    with_all.extend(options);
+    with_all
 }
 
 #[component]

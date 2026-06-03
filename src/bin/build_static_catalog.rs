@@ -597,6 +597,8 @@ fn target_from_hull(
         level,
         faction,
         hull_type,
+        faction_filter_id: String::new(),
+        faction_filter_label: String::new(),
         attack,
         defense,
         hull: hull_points,
@@ -688,6 +690,8 @@ fn core_stat_modifiers_from_hull(hull: &Value) -> Vec<CoreStatModifier> {
 struct SpecialtyCounterIndex {
     target_ship_ids: BTreeMap<String, Vec<String>>,
     ship_target_ids: BTreeMap<String, Vec<String>>,
+    target_filter_source_ids: BTreeMap<String, String>,
+    target_filter_label_candidates: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn specialty_counter_index(
@@ -724,6 +728,8 @@ fn specialty_counter_index(
     }
 
     let mut target_ship_ids = BTreeMap::new();
+    let mut target_filter_source_ids = BTreeMap::new();
+    let mut target_filter_label_candidates: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut ship_target_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for hull in hull_specs.values() {
         let Some((hull_id, id_str)) = hull_id_and_id_str(hull) else {
@@ -735,17 +741,23 @@ fn specialty_counter_index(
 
         let target_id = format!("target-hull-{hull_id}");
         let mut ship_ids = BTreeSet::new();
-        if let Some(faction_id) = hull_faction_id(hull) {
-            if let Some(faction_ship_ids) = ship_ids_by_faction.get(&faction_id) {
+        let source_faction_id = hull_faction_id(hull);
+        let mut has_source_counter_match = false;
+        if let Some(faction_id) = source_faction_id.as_ref() {
+            if let Some(faction_ship_ids) = ship_ids_by_faction.get(faction_id) {
                 ship_ids.extend(faction_ship_ids.iter().cloned());
+                has_source_counter_match = true;
             }
         }
-        ship_ids.extend(
-            fallback_counter_ship_ids(&id_str)
-                .into_iter()
-                .filter(|ship_id| player_ship_ids.contains(*ship_id))
-                .map(str::to_string),
-        );
+        let fallback_ship_ids = fallback_counter_ship_ids(&id_str)
+            .into_iter()
+            .filter(|ship_id| player_ship_ids.contains(*ship_id))
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if !fallback_ship_ids.is_empty() {
+            has_source_counter_match = true;
+        }
+        ship_ids.extend(fallback_ship_ids);
 
         if ship_ids.is_empty() {
             continue;
@@ -758,6 +770,22 @@ fn specialty_counter_index(
                 .or_default()
                 .insert(target_id.clone());
         }
+        if has_source_counter_match {
+            let Some(faction_id) = source_faction_id else {
+                target_ship_ids.insert(target_id, ship_ids);
+                continue;
+            };
+            let raw_name = hull
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or(&id_str);
+            target_filter_label_candidates
+                .entry(faction_id.clone())
+                .or_default()
+                .insert(target_family_name(raw_name, &id_str));
+            target_filter_source_ids.insert(target_id.clone(), faction_id);
+        }
         target_ship_ids.insert(target_id, ship_ids);
     }
 
@@ -767,16 +795,25 @@ fn specialty_counter_index(
             .into_iter()
             .map(|(ship_id, target_ids)| (ship_id, target_ids.into_iter().collect()))
             .collect(),
+        target_filter_source_ids,
+        target_filter_label_candidates,
     }
 }
 
 fn apply_specialty_counters(catalog: &mut CompactCatalog, counter_index: &SpecialtyCounterIndex) {
+    let filter_groups = target_filter_groups(catalog, counter_index);
     for target in &mut catalog.targets {
         let Some(ship_ids) = counter_index.target_ship_ids.get(&target.id) else {
             continue;
         };
         target.specialty_ship_ids = ship_ids.clone();
         target.specialty_ship_id = ship_ids.first().cloned();
+        if let Some(source_id) = counter_index.target_filter_source_ids.get(&target.id) {
+            if let Some((filter_id, filter_label)) = filter_groups.get(source_id) {
+                target.faction_filter_id = filter_id.clone();
+                target.faction_filter_label = filter_label.clone();
+            }
+        }
     }
 
     for ship in &mut catalog.ships {
@@ -784,6 +821,147 @@ fn apply_specialty_counters(catalog: &mut CompactCatalog, counter_index: &Specia
             ship.specialty_target_ids = target_ids.clone();
         }
     }
+}
+
+fn target_filter_groups(
+    catalog: &CompactCatalog,
+    counter_index: &SpecialtyCounterIndex,
+) -> BTreeMap<String, (String, String)> {
+    let mut labels_by_source = counter_index.target_filter_label_candidates.clone();
+    for target in &catalog.targets {
+        let Some(source_id) = counter_index.target_filter_source_ids.get(&target.id) else {
+            continue;
+        };
+        labels_by_source
+            .entry(source_id.clone())
+            .or_default()
+            .insert(target.family_name.clone());
+    }
+
+    let mut used_filter_ids = BTreeSet::new();
+    let mut groups = BTreeMap::new();
+    for (source_id, candidates) in labels_by_source {
+        let label = derive_target_filter_label(&candidates)
+            .unwrap_or_else(|| format!("Countered Faction {source_id}"));
+        let base_filter_id = slug(&label);
+        let mut filter_id = if base_filter_id.is_empty() {
+            format!("countered-faction-{source_id}")
+        } else {
+            base_filter_id
+        };
+        if used_filter_ids.contains(&filter_id) {
+            filter_id = format!("{filter_id}-{source_id}");
+        }
+        used_filter_ids.insert(filter_id.clone());
+        groups.insert(source_id, (filter_id, label));
+    }
+    groups
+}
+
+fn derive_target_filter_label(candidates: &BTreeSet<String>) -> Option<String> {
+    let mut phrase_scores = BTreeMap::<Vec<String>, usize>::new();
+    for candidate in candidates {
+        let tokens = target_filter_label_tokens(candidate);
+        for phrase in target_filter_label_phrases(&tokens) {
+            *phrase_scores.entry(phrase).or_default() += 1;
+        }
+    }
+
+    phrase_scores
+        .into_iter()
+        .max_by(|(left_phrase, left_score), (right_phrase, right_score)| {
+            left_score
+                .cmp(right_score)
+                .then_with(|| left_phrase.len().cmp(&right_phrase.len()))
+                .then_with(|| right_phrase.cmp(left_phrase))
+        })
+        .map(|(phrase, _)| target_filter_phrase_label(&phrase))
+}
+
+fn target_filter_label_phrases(tokens: &[String]) -> Vec<Vec<String>> {
+    let mut phrases = Vec::new();
+    for length in 1..=tokens.len().min(3) {
+        phrases.push(tokens[..length].to_vec());
+    }
+    phrases
+}
+
+fn target_filter_label_tokens(candidate: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for token in candidate
+        .split(|character: char| {
+            !(character.is_ascii_alphanumeric() || character == '\'' || character == '-')
+        })
+        .filter(|token| !token.trim().is_empty())
+        .flat_map(|token| token.split('-'))
+        .flat_map(split_word_token)
+    {
+        let normalized = token.trim().to_ascii_lowercase();
+        if normalized.is_empty() || skip_target_filter_label_token(&normalized) {
+            continue;
+        }
+        if normalized == "mu" {
+            tokens.push("mirror".to_string());
+            tokens.push("universe".to_string());
+        } else if normalized == "agg" {
+            tokens.push("aggregation".to_string());
+        } else {
+            tokens.push(normalized);
+        }
+    }
+    tokens
+}
+
+fn skip_target_filter_label_token(token: &str) -> bool {
+    token.chars().all(|character| character.is_ascii_digit())
+        || matches!(
+            token,
+            "hull"
+                | "l"
+                | "armada"
+                | "solo"
+                | "mta"
+                | "hostile"
+                | "mission"
+                | "common"
+                | "uncommon"
+                | "rare"
+                | "epic"
+                | "elite"
+                | "boss"
+                | "revenge"
+                | "static"
+                | "core"
+                | "wave"
+                | "defense"
+        )
+}
+
+fn target_filter_phrase_label(phrase: &[String]) -> String {
+    if phrase == ["gorn", "hunter"] {
+        return "Gorn Hunting Pack".to_string();
+    }
+    if phrase == ["t", "ab"] {
+        return "Elite Solo Waves".to_string();
+    }
+    if phrase == ["revenant", "loop"] || phrase == ["revenant", "loop", "ev"] {
+        return "Continuum".to_string();
+    }
+    if phrase == ["hijacked"] {
+        return "WoK Augment".to_string();
+    }
+
+    phrase
+        .iter()
+        .map(|token| match token.as_str() {
+            "ai" => "AI".to_string(),
+            "nsea" => "NSEA".to_string(),
+            "uss" => "USS".to_string(),
+            "xindi" => "Xindi".to_string(),
+            _ => title_case_words(token),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn hull_id_and_id_str(hull: &Value) -> Option<(String, String)> {
@@ -828,6 +1006,8 @@ fn valid_specialty_faction_id(faction_id: &str) -> bool {
 fn fallback_counter_ship_ids(id_str: &str) -> Vec<&'static str> {
     if id_str.contains("_Xindi_Aquatic") || id_str.contains("_XA_") {
         vec!["2289346504"]
+    } else if id_str.contains("_AGG_") {
+        vec!["754460943"]
     } else {
         Vec::new()
     }
@@ -872,6 +1052,9 @@ fn officer_from_spec(
     let defense = scalar_f64(officer.get("defense")).unwrap_or_default();
     let health = scalar_f64(officer.get("health")).unwrap_or_default();
     let ability_bonuses = officer_ability_bonuses(officer, ability_specs);
+    let captain_ability_id = slot_ability_id(officer, "captainManeuverId");
+    let officer_ability_id = slot_ability_id(officer, "officerAbilityId");
+    let below_deck_ability_id = slot_ability_id(officer, "belowDecksAbilityId");
 
     Some(OfficerSpec {
         id: id.clone(),
@@ -889,6 +1072,24 @@ fn officer_from_spec(
         defense_bonus: (defense + health) / 200.0,
         loot_bonus: ability_bonuses.loot,
         rep_bonus: ability_bonuses.rep,
+        captain_ability_pvp_only: ability_is_pvp_only(&captain_ability_id, ability_specs),
+        captain_ability_non_combat_only: ability_is_non_combat_only(
+            &captain_ability_id,
+            ability_specs,
+        ),
+        captain_ability_id,
+        officer_ability_pvp_only: ability_is_pvp_only(&officer_ability_id, ability_specs),
+        officer_ability_non_combat_only: ability_is_non_combat_only(
+            &officer_ability_id,
+            ability_specs,
+        ),
+        officer_ability_id,
+        below_deck_ability_pvp_only: ability_is_pvp_only(&below_deck_ability_id, ability_specs),
+        below_deck_ability_non_combat_only: ability_is_non_combat_only(
+            &below_deck_ability_id,
+            ability_specs,
+        ),
+        below_deck_ability_id,
         portrait_path: None,
         portrait_art_id,
         portrait_internal_id: Some(id),
@@ -899,6 +1100,109 @@ fn officer_from_spec(
 
 fn is_non_crew_officer(officer: &Value) -> bool {
     officer.get("officerType").and_then(Value::as_str) == Some("OFFICERTYPE_COMMANDER")
+}
+
+fn slot_ability_id(officer: &Value, field: &str) -> Option<String> {
+    scalar_string(officer.get(field)).filter(|ability_id| valid_slot_ability_id(ability_id))
+}
+
+fn valid_slot_ability_id(ability_id: &str) -> bool {
+    let trimmed = ability_id.trim();
+    !trimmed.is_empty() && trimmed != "-1" && trimmed != "0"
+}
+
+fn ability_is_pvp_only(ability_id: &Option<String>, ability_specs: &Map<String, Value>) -> bool {
+    let Some(ability_id) = ability_id else {
+        return false;
+    };
+    let Some(ability) = ability_specs.get(ability_id) else {
+        return false;
+    };
+    ability_condition_is_pvp_only(ability) || ability_text_is_pvp_only(ability)
+}
+
+fn ability_condition_is_pvp_only(ability: &Value) -> bool {
+    let condition_codes = ability
+        .get("conditionCodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| scalar_string(Some(value)))
+        .map(|code| code.trim().to_string())
+        .filter(|code| !code.is_empty() && code != "0")
+        .collect::<Vec<_>>();
+
+    !condition_codes.is_empty() && condition_codes.iter().all(|code| code == "6")
+}
+
+fn ability_is_non_combat_only(
+    ability_id: &Option<String>,
+    ability_specs: &Map<String, Value>,
+) -> bool {
+    let Some(ability_id) = ability_id else {
+        return false;
+    };
+    let Some(ability) = ability_specs.get(ability_id) else {
+        return false;
+    };
+    ability
+        .get("modifierCode")
+        .and_then(|value| scalar_string(Some(value)))
+        .is_some_and(|modifier_code| ability_modifier_is_non_combat_only(&modifier_code))
+}
+
+fn ability_modifier_is_non_combat_only(modifier_code: &str) -> bool {
+    matches!(
+        modifier_code.trim(),
+        "-4" // fleet mining bonus
+            | "41" | "42" | "43" | "44" | "45" // resource-specific mining rate
+            | "46" | "47" | "48" | "49" | "50" // resource-specific mining reward
+            | "66" // cargo capacity
+            | "67" // protected cargo
+            | "105" // generic mining rate
+            | "106" // generic mining reward
+    )
+}
+
+fn ability_text_is_pvp_only(ability: &Value) -> bool {
+    let search_text = ability
+        .get("description")
+        .or_else(|| ability.get("name"))
+        .or_else(|| ability.get("localizedText"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    if search_text.is_empty() {
+        return false;
+    }
+    let mentions_pvp = [
+        "player",
+        "players",
+        "player ship",
+        "player ships",
+        "other players",
+        "opponent players",
+        "enemy player",
+        "pvp",
+    ]
+    .iter()
+    .any(|needle| search_text.contains(needle));
+    let mentions_non_pvp = [
+        "hostile",
+        "hostiles",
+        "non-player",
+        "non player",
+        "armada",
+        "armadas",
+        "armada target",
+        "outpost",
+        "outposts",
+    ]
+    .iter()
+    .any(|needle| search_text.contains(needle));
+
+    mentions_pvp && !mentions_non_pvp
 }
 
 #[derive(Debug, Clone, Copy, Default)]

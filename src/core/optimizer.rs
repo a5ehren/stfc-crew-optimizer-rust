@@ -18,6 +18,7 @@ use crate::core::static_catalog::{StaticCatalog, TargetSpec};
 
 const MAX_OFFICER_CANDIDATES: usize = 24;
 const MAX_BELOW_DECK_CANDIDATES: usize = 96;
+const MAX_COMBAT_SHIP_CANDIDATES: usize = 8;
 const MAX_COMBAT_PROJECTION_ROUNDS: u32 = 100;
 const DEFAULT_BELOW_DECK_SLOTS: usize = 4;
 const RESULT_LIMIT: usize = 3;
@@ -112,7 +113,10 @@ enum ProjectionSource {
 #[derive(Debug, Clone, PartialEq)]
 enum ShipProjectionEstimate {
     Placeholder,
-    Combat(PlayerShipProfile),
+    Combat {
+        player_profile: PlayerShipProfile,
+        baseline_projection: CombatProjection,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +124,20 @@ struct PreparedCombatContext {
     target_ship: CombatStaticShip,
     modifier_totals: ModifierTotals,
     battle_class: ProjectionBattleClass,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ProjectionCacheKey {
+    ship_index: usize,
+    modifiers: [u64; 31],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct OfficerPools {
+    captains: Vec<OwnedOfficer>,
+    captain_eligible_count: usize,
+    bridge: Vec<OwnedOfficer>,
+    bridge_eligible_count: usize,
 }
 
 struct CombatOptimizationContext<'a> {
@@ -185,7 +203,14 @@ fn optimize_inner(
     let mut prepared_combat_context = None;
     let ship_estimates = match combat_context {
         Some(context) => {
-            match combat_ship_estimates(&target, &ship_pool, context, &mut missing_inputs) {
+            match combat_ship_estimates(
+                &target,
+                &ship_pool,
+                request.objective,
+                context,
+                &mut warnings,
+                &mut missing_inputs,
+            ) {
                 Some((projected_ship_pool, projected_estimates, projected_context)) => {
                     ship_pool = projected_ship_pool;
                     prepared_combat_context = projected_context;
@@ -213,35 +238,41 @@ fn optimize_inner(
             .push("at least three owned officers are required for crew optimization".to_string());
     }
 
-    let officer_pool = select_officer_pool(&profile.owned_officers, request.objective);
+    let officer_pools = select_officer_pools(&profile.owned_officers, request.objective);
     let uses_combat_projection = ship_estimates
         .iter()
-        .any(|estimate| matches!(estimate, ShipProjectionEstimate::Combat(_)));
-    let below_deck_pool = if uses_combat_projection {
+        .any(|estimate| matches!(estimate, ShipProjectionEstimate::Combat { .. }));
+    let (below_deck_pool, below_deck_eligible_count) = if uses_combat_projection {
         select_below_deck_pool(catalog, &profile.owned_officers, request.objective)
     } else {
-        Vec::new()
+        (Vec::new(), 0)
     };
-    if profile.owned_officers.len() > officer_pool.len() {
-        let optimizer_label = if ship_estimates
-            .iter()
-            .any(|estimate| matches!(estimate, ShipProjectionEstimate::Combat(_)))
-        {
-            "combat-backed optimizer"
-        } else {
-            "catalog-estimate optimizer"
-        };
+    if officer_pools.captains.is_empty() {
+        missing_inputs.push("no eligible captain candidates are available".to_string());
+    }
+    if officer_pools.bridge.len() < 2 {
+        missing_inputs
+            .push("at least two eligible bridge officer candidates are required".to_string());
+    }
+    if officer_pools.captain_eligible_count > officer_pools.captains.len() {
         warnings.push(format!(
-            "evaluating top {} of {} owned officers for the {optimizer_label}",
-            officer_pool.len(),
-            profile.owned_officers.len()
+            "evaluating top {} of {} eligible captain candidates",
+            officer_pools.captains.len(),
+            officer_pools.captain_eligible_count
         ));
     }
-    if uses_combat_projection && profile.owned_officers.len() > below_deck_pool.len() {
+    if officer_pools.bridge_eligible_count > officer_pools.bridge.len() {
         warnings.push(format!(
-            "evaluating top {} of {} owned officers for below-deck core stats",
+            "evaluating top {} of {} eligible bridge officer candidates",
+            officer_pools.bridge.len(),
+            officer_pools.bridge_eligible_count
+        ));
+    }
+    if uses_combat_projection && below_deck_eligible_count > below_deck_pool.len() {
+        warnings.push(format!(
+            "evaluating top {} of {} eligible below-deck candidates",
             below_deck_pool.len(),
-            profile.owned_officers.len()
+            below_deck_eligible_count
         ));
     }
 
@@ -251,7 +282,8 @@ fn optimize_inner(
         &request,
         &ship_pool,
         &ship_estimates,
-        &officer_pool,
+        &officer_pools.captains,
+        &officer_pools.bridge,
         &below_deck_pool,
         prepared_combat_context.as_ref(),
     );
@@ -268,7 +300,9 @@ fn optimize_inner(
 fn combat_ship_estimates(
     target: &TargetSpec,
     ships: &[OwnedShip],
+    objective: Objective,
     context: CombatOptimizationContext<'_>,
+    warnings: &mut Vec<String>,
     missing_inputs: &mut Vec<String>,
 ) -> Option<(
     Vec<OwnedShip>,
@@ -306,6 +340,7 @@ fn combat_ship_estimates(
     let mut projected_ships = Vec::new();
     let mut estimates = Vec::new();
     let battle_class = projection_battle_class_for_target(target);
+    let baseline_reward_per_kill = reward_for_objective(target, objective, &CrewBonuses::default());
 
     for ship in ships {
         let Some(player_profile) = projected_profiles.get(ship.ship_id.as_str()) else {
@@ -321,9 +356,13 @@ fn combat_ship_estimates(
             context.modifier_totals,
             battle_class,
         ) {
-            Ok(_) => {
+            Ok(mut baseline_projection) => {
+                baseline_projection.reward_per_kill = baseline_reward_per_kill;
                 projected_ships.push(ship.clone());
-                estimates.push(ShipProjectionEstimate::Combat((**player_profile).clone()));
+                estimates.push(ShipProjectionEstimate::Combat {
+                    player_profile: (**player_profile).clone(),
+                    baseline_projection,
+                });
             }
             Err(error) => missing_inputs.push(format!(
                 "ship {} could not be combat-projected against {}: {error}",
@@ -331,6 +370,8 @@ fn combat_ship_estimates(
             )),
         }
     }
+
+    prefilter_combat_ship_estimates(&mut projected_ships, &mut estimates, objective, warnings);
 
     Some((
         projected_ships,
@@ -341,6 +382,51 @@ fn combat_ship_estimates(
             battle_class,
         }),
     ))
+}
+
+fn prefilter_combat_ship_estimates(
+    ships: &mut Vec<OwnedShip>,
+    estimates: &mut Vec<ShipProjectionEstimate>,
+    objective: Objective,
+    warnings: &mut Vec<String>,
+) {
+    let original_len = ships.len();
+    if original_len <= MAX_COMBAT_SHIP_CANDIDATES {
+        return;
+    }
+
+    let mut ranked = ships.drain(..).zip(estimates.drain(..)).collect::<Vec<_>>();
+    ranked.sort_by(|(a_ship, a_estimate), (b_ship, b_estimate)| {
+        baseline_estimate_score(b_estimate, objective)
+            .total_cmp(&baseline_estimate_score(a_estimate, objective))
+            .then_with(|| a_ship.spec.display_name.cmp(&b_ship.spec.display_name))
+            .then_with(|| a_ship.ship_id.cmp(&b_ship.ship_id))
+    });
+    ranked.truncate(MAX_COMBAT_SHIP_CANDIDATES);
+    warnings.push(format!(
+        "evaluating top {} of {} combat-ready ships by baseline combat projection",
+        ranked.len(),
+        original_len
+    ));
+
+    for (ship, estimate) in ranked {
+        ships.push(ship);
+        estimates.push(estimate);
+    }
+}
+
+fn baseline_estimate_score(estimate: &ShipProjectionEstimate, objective: Objective) -> f64 {
+    match estimate {
+        ShipProjectionEstimate::Combat {
+            baseline_projection,
+            ..
+        } => score_projection(
+            objective,
+            baseline_projection.reward_per_kill,
+            baseline_projection,
+        ),
+        ShipProjectionEstimate::Placeholder => f64::NEG_INFINITY,
+    }
 }
 
 fn combat_projection_for_ship(
@@ -495,8 +581,36 @@ fn target_counter_ship_ids(target: &TargetSpec) -> Vec<String> {
     counter_ids
 }
 
-fn select_officer_pool(officers: &[OwnedOfficer], objective: Objective) -> Vec<OwnedOfficer> {
-    let mut ranked = officers.to_vec();
+fn select_officer_pools(officers: &[OwnedOfficer], objective: Objective) -> OfficerPools {
+    let captain_metadata_available = officers.iter().any(has_captain_slot_metadata);
+    let bridge_metadata_available = officers.iter().any(has_bridge_slot_metadata);
+    let (captains, captain_eligible_count) =
+        select_ranked_officers(officers, objective, |officer| {
+            !captain_metadata_available || captain_slot_eligible(officer)
+        });
+    let (bridge, bridge_eligible_count) = select_ranked_officers(officers, objective, |officer| {
+        !bridge_metadata_available || bridge_slot_eligible(officer)
+    });
+
+    OfficerPools {
+        captains,
+        captain_eligible_count,
+        bridge,
+        bridge_eligible_count,
+    }
+}
+
+fn select_ranked_officers(
+    officers: &[OwnedOfficer],
+    objective: Objective,
+    eligible: impl Fn(&OwnedOfficer) -> bool,
+) -> (Vec<OwnedOfficer>, usize) {
+    let mut ranked = officers
+        .iter()
+        .filter(|officer| eligible(officer))
+        .cloned()
+        .collect::<Vec<_>>();
+    let eligible_count = ranked.len();
     ranked.sort_by(|a, b| {
         officer_priority(b, objective)
             .total_cmp(&officer_priority(a, objective))
@@ -504,22 +618,64 @@ fn select_officer_pool(officers: &[OwnedOfficer], objective: Objective) -> Vec<O
             .then_with(|| a.officer_id.cmp(&b.officer_id))
     });
     ranked.truncate(MAX_OFFICER_CANDIDATES);
-    ranked
+    (ranked, eligible_count)
 }
 
 fn select_below_deck_pool(
     catalog: &StaticCatalog,
     officers: &[OwnedOfficer],
     objective: Objective,
-) -> Vec<OwnedOfficer> {
-    let mut ranked = officers.to_vec();
+) -> (Vec<OwnedOfficer>, usize) {
+    let below_deck_metadata_available = officers.iter().any(has_below_deck_slot_metadata);
+    let mut ranked = officers
+        .iter()
+        .filter(|officer| !below_deck_metadata_available || below_deck_slot_eligible(officer))
+        .cloned()
+        .collect::<Vec<_>>();
+    let eligible_count = ranked.len();
     ranked.sort_by(|a, b| {
         below_deck_core_priority(catalog, b, objective)
             .total_cmp(&below_deck_core_priority(catalog, a, objective))
             .then_with(|| officer_bench_order(a, b))
     });
     ranked.truncate(MAX_BELOW_DECK_CANDIDATES);
-    ranked
+    (ranked, eligible_count)
+}
+
+fn has_captain_slot_metadata(officer: &OwnedOfficer) -> bool {
+    officer.spec.captain_ability_id.is_some()
+        || officer.spec.captain_ability_pvp_only
+        || officer.spec.captain_ability_non_combat_only
+}
+
+fn has_bridge_slot_metadata(officer: &OwnedOfficer) -> bool {
+    officer.spec.officer_ability_id.is_some()
+        || officer.spec.officer_ability_pvp_only
+        || officer.spec.officer_ability_non_combat_only
+}
+
+fn has_below_deck_slot_metadata(officer: &OwnedOfficer) -> bool {
+    officer.spec.below_deck_ability_id.is_some()
+        || officer.spec.below_deck_ability_pvp_only
+        || officer.spec.below_deck_ability_non_combat_only
+}
+
+fn captain_slot_eligible(officer: &OwnedOfficer) -> bool {
+    officer.spec.captain_ability_id.is_some()
+        && !officer.spec.captain_ability_pvp_only
+        && !officer.spec.captain_ability_non_combat_only
+}
+
+fn bridge_slot_eligible(officer: &OwnedOfficer) -> bool {
+    officer.spec.officer_ability_id.is_some()
+        && !officer.spec.officer_ability_pvp_only
+        && !officer.spec.officer_ability_non_combat_only
+}
+
+fn below_deck_slot_eligible(officer: &OwnedOfficer) -> bool {
+    officer.spec.below_deck_ability_id.is_some()
+        && !officer.spec.below_deck_ability_pvp_only
+        && !officer.spec.below_deck_ability_non_combat_only
 }
 
 fn officer_priority(officer: &OwnedOfficer, objective: Objective) -> f64 {
@@ -541,11 +697,12 @@ fn score_candidates_parallel(
     request: &OptimizationRequest,
     ships: &[OwnedShip],
     estimates: &[ShipProjectionEstimate],
-    officers: &[OwnedOfficer],
+    captains: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     combat_context: Option<&PreparedCombatContext>,
 ) -> Vec<OptimizationResult> {
-    let work_count = ships.len().saturating_mul(officers.len());
+    let work_count = ships.len().saturating_mul(captains.len());
     if work_count == 0 {
         return Vec::new();
     }
@@ -562,7 +719,8 @@ fn score_candidates_parallel(
             request,
             ships,
             estimates,
-            officers,
+            captains,
+            bridge_officers,
             below_deck_officers,
             combat_context,
             0,
@@ -581,7 +739,8 @@ fn score_candidates_parallel(
                     request,
                     ships,
                     estimates,
-                    officers,
+                    captains,
+                    bridge_officers,
                     below_deck_officers,
                     combat_context,
                     worker_index,
@@ -608,7 +767,8 @@ fn score_candidate_worker(
     request: &OptimizationRequest,
     ships: &[OwnedShip],
     estimates: &[ShipProjectionEstimate],
-    officers: &[OwnedOfficer],
+    captains: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     combat_context: Option<&PreparedCombatContext>,
     worker_index: usize,
@@ -616,10 +776,11 @@ fn score_candidate_worker(
     work_count: usize,
 ) -> Vec<OptimizationResult> {
     let mut local_candidates = Vec::new();
+    let mut projection_cache = BTreeMap::new();
     let mut work_index = worker_index;
     while work_index < work_count {
-        let ship_index = work_index / officers.len();
-        let captain_index = work_index % officers.len();
+        let ship_index = work_index / captains.len();
+        let captain_index = work_index % captains.len();
         score_captain_crews(
             catalog,
             target,
@@ -628,9 +789,11 @@ fn score_candidate_worker(
             estimates,
             ship_index,
             captain_index,
-            officers,
+            captains,
+            bridge_officers,
             below_deck_officers,
             combat_context,
+            &mut projection_cache,
             &mut local_candidates,
         );
         work_index += worker_count;
@@ -642,7 +805,8 @@ fn score_candidate_worker(
             materialize_result(
                 candidate,
                 ships,
-                officers,
+                captains,
+                bridge_officers,
                 below_deck_officers,
                 request.objective,
             )
@@ -658,17 +822,20 @@ fn score_captain_crews(
     estimates: &[ShipProjectionEstimate],
     ship_index: usize,
     captain_index: usize,
-    officers: &[OwnedOfficer],
+    captains: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     combat_context: Option<&PreparedCombatContext>,
+    projection_cache: &mut BTreeMap<ProjectionCacheKey, Result<CombatProjection, String>>,
     results: &mut Vec<ScoredCandidate>,
 ) {
-    for first_index in 0..officers.len() {
-        if first_index == captain_index {
+    let captain_id = captains[captain_index].officer_id.as_str();
+    for first_index in 0..bridge_officers.len() {
+        if bridge_officers[first_index].officer_id == captain_id {
             continue;
         }
-        for second_index in (first_index + 1)..officers.len() {
-            if second_index == captain_index {
+        for second_index in (first_index + 1)..bridge_officers.len() {
+            if bridge_officers[second_index].officer_id == captain_id {
                 continue;
             }
             let indices = CandidateIndices {
@@ -684,12 +851,21 @@ fn score_captain_crews(
                 request,
                 &ships[ship_index],
                 &estimates[ship_index],
-                officers,
+                captains,
+                bridge_officers,
                 below_deck_officers,
                 indices,
                 combat_context,
+                projection_cache,
             ) {
-                push_top_candidate(results, candidate, ships, officers, below_deck_officers);
+                push_top_candidate(
+                    results,
+                    candidate,
+                    ships,
+                    captains,
+                    bridge_officers,
+                    below_deck_officers,
+                );
             }
         }
     }
@@ -699,11 +875,14 @@ fn push_top_candidate(
     results: &mut Vec<ScoredCandidate>,
     result: ScoredCandidate,
     ships: &[OwnedShip],
-    officers: &[OwnedOfficer],
+    captains: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
 ) {
     results.push(result);
-    results.sort_by(|a, b| candidate_order(a, b, ships, officers, below_deck_officers));
+    results.sort_by(|a, b| {
+        candidate_order(a, b, ships, captains, bridge_officers, below_deck_officers)
+    });
     results.truncate(RESULT_LIMIT);
 }
 
@@ -731,7 +910,8 @@ fn candidate_order(
     a: &ScoredCandidate,
     b: &ScoredCandidate,
     ships: &[OwnedShip],
-    officers: &[OwnedOfficer],
+    captains: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
 ) -> Ordering {
     b.score
@@ -743,29 +923,37 @@ fn candidate_order(
                 .cmp(&ships[b.indices.ship_index].spec.display_name)
         })
         .then_with(|| {
-            officers[a.indices.captain_index]
+            captains[a.indices.captain_index]
                 .spec
                 .display_name
-                .cmp(&officers[b.indices.captain_index].spec.display_name)
+                .cmp(&captains[b.indices.captain_index].spec.display_name)
         })
-        .then_with(|| candidate_side_order(a, b, officers, below_deck_officers))
+        .then_with(|| candidate_side_order(a, b, bridge_officers, below_deck_officers))
 }
 
 fn candidate_side_order(
     a: &ScoredCandidate,
     b: &ScoredCandidate,
-    officers: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
 ) -> Ordering {
-    officers[a.indices.first_officer_index]
+    bridge_officers[a.indices.first_officer_index]
         .spec
         .display_name
-        .cmp(&officers[b.indices.first_officer_index].spec.display_name)
+        .cmp(
+            &bridge_officers[b.indices.first_officer_index]
+                .spec
+                .display_name,
+        )
         .then_with(|| {
-            officers[a.indices.second_officer_index]
+            bridge_officers[a.indices.second_officer_index]
                 .spec
                 .display_name
-                .cmp(&officers[b.indices.second_officer_index].spec.display_name)
+                .cmp(
+                    &bridge_officers[b.indices.second_officer_index]
+                        .spec
+                        .display_name,
+                )
         })
         .then_with(|| {
             a.indices
@@ -787,25 +975,28 @@ fn score_candidate(
     request: &OptimizationRequest,
     ship: &OwnedShip,
     ship_estimate: &ShipProjectionEstimate,
-    officers: &[OwnedOfficer],
+    captains: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     mut indices: CandidateIndices,
     combat_context: Option<&PreparedCombatContext>,
+    projection_cache: &mut BTreeMap<ProjectionCacheKey, Result<CombatProjection, String>>,
 ) -> Option<ScoredCandidate> {
     let bonuses = crew_bonuses(
-        &officers[indices.captain_index],
-        &officers[indices.first_officer_index],
-        &officers[indices.second_officer_index],
+        &captains[indices.captain_index],
+        &bridge_officers[indices.first_officer_index],
+        &bridge_officers[indices.second_officer_index],
     );
     let reward_per_kill = reward_for_objective(target, request.objective, &bonuses);
     let (mut projection, projection_source) = match ship_estimate {
-        ShipProjectionEstimate::Combat(player_profile) => {
+        ShipProjectionEstimate::Combat { player_profile, .. } => {
             let combat_context = combat_context?;
             indices.below_deck_indices = select_below_deck_indices(
                 catalog,
                 request,
                 ship,
-                officers,
+                captains,
+                bridge_officers,
                 below_deck_officers,
                 &indices,
             );
@@ -813,17 +1004,28 @@ fn score_candidate(
                 catalog,
                 combat_context.modifier_totals,
                 ship,
-                officers,
+                captains,
+                bridge_officers,
                 below_deck_officers,
                 &indices,
             );
-            let projection = combat_projection_for_ship(
-                &combat_context.target_ship,
-                player_profile,
-                modifier_totals,
-                combat_context.battle_class,
-            )
-            .ok()?;
+            let projection_cache_key = ProjectionCacheKey {
+                ship_index: indices.ship_index,
+                modifiers: modifier_totals_cache_key(modifier_totals),
+            };
+            let projection = if let Some(cached) = projection_cache.get(&projection_cache_key) {
+                cached.clone().ok()?
+            } else {
+                let computed = combat_projection_for_ship(
+                    &combat_context.target_ship,
+                    player_profile,
+                    modifier_totals,
+                    combat_context.battle_class,
+                );
+                let projection = computed.clone().ok()?;
+                projection_cache.insert(projection_cache_key, computed);
+                projection
+            };
             (projection, ProjectionSource::Combat)
         }
         ShipProjectionEstimate::Placeholder => (
@@ -859,14 +1061,13 @@ fn select_below_deck_indices(
     catalog: &StaticCatalog,
     request: &OptimizationRequest,
     ship: &OwnedShip,
+    captains: &[OwnedOfficer],
     bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     bridge_indices: &CandidateIndices,
 ) -> Vec<usize> {
     let bridge_ids = [
-        bridge_officers[bridge_indices.captain_index]
-            .officer_id
-            .as_str(),
+        captains[bridge_indices.captain_index].officer_id.as_str(),
         bridge_officers[bridge_indices.first_officer_index]
             .officer_id
             .as_str(),
@@ -899,6 +1100,7 @@ fn select_below_deck_indices(
             trial_indices.below_deck_indices.push(officer_index);
             let core_stats = crew_core_stats(
                 catalog,
+                captains,
                 bridge_officers,
                 below_deck_officers,
                 &trial_indices,
@@ -936,11 +1138,18 @@ fn crew_combat_modifier_totals(
     catalog: &StaticCatalog,
     base_modifiers: ModifierTotals,
     ship: &OwnedShip,
+    captains: &[OwnedOfficer],
     bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     indices: &CandidateIndices,
 ) -> ModifierTotals {
-    let core_stats = crew_core_stats(catalog, bridge_officers, below_deck_officers, indices);
+    let core_stats = crew_core_stats(
+        catalog,
+        captains,
+        bridge_officers,
+        below_deck_officers,
+        indices,
+    );
     let mut modifiers = base_modifiers;
     if ship_has_core_stat_modifier(ship, "1") {
         modifiers.all_piercing += core_stat_threshold_bonus(catalog, "1", core_stats.attack);
@@ -956,6 +1165,50 @@ fn crew_combat_modifier_totals(
     modifiers
 }
 
+fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
+    [
+        f64_cache_bits(modifiers.all_damage),
+        f64_cache_bits(modifiers.shot_count),
+        f64_cache_bits(modifiers.all_load_speed),
+        f64_cache_bits(modifiers.all_reload_speed),
+        f64_cache_bits(modifiers.accuracy),
+        f64_cache_bits(modifiers.armor_piercing),
+        f64_cache_bits(modifiers.shield_piercing),
+        f64_cache_bits(modifiers.dodge),
+        f64_cache_bits(modifiers.armor),
+        f64_cache_bits(modifiers.shield),
+        f64_cache_bits(modifiers.all_piercing),
+        f64_cache_bits(modifiers.all_defense),
+        f64_cache_bits(modifiers.shield_mitigation),
+        f64_cache_bits(modifiers.shield_bypass),
+        f64_cache_bits(modifiers.hull_hp),
+        f64_cache_bits(modifiers.shield_hp),
+        f64_cache_bits(modifiers.crit_chance),
+        f64_cache_bits(modifiers.crit_modifier),
+        f64_cache_bits(modifiers.shield_repair),
+        f64_cache_bits(modifiers.hull_repair),
+        f64_cache_bits(modifiers.officer_attack),
+        f64_cache_bits(modifiers.officer_defense),
+        f64_cache_bits(modifiers.officer_health),
+        f64_cache_bits(modifiers.officer_all),
+        f64_cache_bits(modifiers.wave_defense_damage),
+        f64_cache_bits(modifiers.shield_regen_time),
+        f64_cache_bits(modifiers.isolytic_damage),
+        f64_cache_bits(modifiers.isolytic_defense),
+        f64_cache_bits(modifiers.apex_barrier),
+        f64_cache_bits(modifiers.hyperthermic_stabilizer),
+        f64_cache_bits(modifiers.hyperthermic_decay),
+    ]
+}
+
+fn f64_cache_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct CoreStats {
     attack: f64,
@@ -965,13 +1218,14 @@ struct CoreStats {
 
 fn crew_core_stats(
     catalog: &StaticCatalog,
+    captains: &[OwnedOfficer],
     bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     indices: &CandidateIndices,
 ) -> CoreStats {
     let mut stats = CoreStats::default();
     for officer in [
-        bridge_officers.get(indices.captain_index),
+        captains.get(indices.captain_index),
         bridge_officers.get(indices.first_officer_index),
         bridge_officers.get(indices.second_officer_index),
     ]
@@ -1180,13 +1434,14 @@ fn score_label(objective: Objective) -> &'static str {
 fn materialize_result(
     candidate: ScoredCandidate,
     ships: &[OwnedShip],
-    officers: &[OwnedOfficer],
+    captains: &[OwnedOfficer],
+    bridge_officers: &[OwnedOfficer],
     below_deck_officers: &[OwnedOfficer],
     objective: Objective,
 ) -> OptimizationResult {
-    let captain = officers[candidate.indices.captain_index].clone();
-    let first_officer = officers[candidate.indices.first_officer_index].clone();
-    let second_officer = officers[candidate.indices.second_officer_index].clone();
+    let captain = captains[candidate.indices.captain_index].clone();
+    let first_officer = bridge_officers[candidate.indices.first_officer_index].clone();
+    let second_officer = bridge_officers[candidate.indices.second_officer_index].clone();
     let below_deck = candidate
         .indices
         .below_deck_indices

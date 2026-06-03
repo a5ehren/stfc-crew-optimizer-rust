@@ -274,6 +274,25 @@ body {
     color: #18202a;
 }
 
+.target-filter-row {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 12px;
+}
+
+.target-filter-control {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.dashboard-shell .target-faction-select,
+.dashboard-shell .target-type-select {
+    min-width: 0;
+    width: 100%;
+}
+
 .target-list,
 .result-list {
     display: grid;
@@ -370,7 +389,9 @@ body {
 }
 
 .dashboard-shell .language-select button,
-.dashboard-shell .target-level-select button {
+.dashboard-shell .target-level-select button,
+.dashboard-shell .target-faction-select button,
+.dashboard-shell .target-type-select button {
     background: #ffffff;
     border: 1px solid #cbd3dc;
     border-radius: 6px;
@@ -754,6 +775,10 @@ td {
     .header-actions,
     .language-control {
         width: 100%;
+    }
+
+    .target-filter-row {
+        grid-template-columns: 1fr;
     }
 
     .overview-grid {

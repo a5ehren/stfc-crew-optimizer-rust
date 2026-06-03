@@ -16,7 +16,7 @@ use crate::core::player_profile::PlayerProfile;
 use crate::core::projection_input::{build_projection_sources, ProjectionGap};
 use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::snapshot_store::{load_snapshot, save_snapshot, SnapshotStoreError};
-use crate::core::static_catalog::{StaticCatalog, TargetFamily, TargetSpec};
+use crate::core::static_catalog::{StaticCatalog, TargetFamily, TargetFilterOptions, TargetSpec};
 use crate::core::sync_payload::ParsedBatch;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -199,6 +199,23 @@ impl AppHandle {
 
     pub fn search_target_families(&self, query: &str) -> Vec<TargetFamily> {
         self.catalog.search_target_families(query)
+    }
+
+    pub fn search_target_families_filtered(
+        &self,
+        query: &str,
+        faction_filter_id: &str,
+        target_type_filter_id: &str,
+    ) -> Vec<TargetFamily> {
+        self.catalog.search_target_families_filtered(
+            query,
+            faction_filter_id,
+            target_type_filter_id,
+        )
+    }
+
+    pub fn target_filter_options(&self) -> TargetFilterOptions {
+        self.catalog.target_filter_options()
     }
 
     pub fn optimize_target(&self, request: OptimizationRequest) -> OptimizationReport {

@@ -329,6 +329,301 @@ fn groups_target_search_results_by_name_with_level_options() {
     assert!(catalog.search_target_families("39").is_empty());
 }
 
+#[test]
+fn target_filter_options_group_countered_factions_and_generic_targets() {
+    let catalog = StaticCatalog::from_json(TARGET_FILTER_FIXTURE).expect("target catalog parses");
+
+    let options = catalog.target_filter_options();
+
+    assert_eq!(
+        options
+            .factions
+            .iter()
+            .map(|option| (option.id.as_str(), option.label.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("generic", "Generic"), ("swarm", "Swarm")]
+    );
+    assert_eq!(
+        options
+            .target_types
+            .iter()
+            .map(|option| (option.id.as_str(), option.label.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("armada", "Armada"),
+            ("explorer", "Explorer"),
+            ("interceptor", "Interceptor")
+        ]
+    );
+}
+
+#[test]
+fn target_family_search_applies_faction_and_type_filters() {
+    let catalog = StaticCatalog::from_json(TARGET_FILTER_FIXTURE).expect("target catalog parses");
+
+    let swarm = catalog.search_target_families_filtered("", "swarm", "interceptor");
+    let generic_explorers = catalog.search_target_families_filtered("", "generic", "explorer");
+    let armadas = catalog.search_target_families_filtered("", "all", "armada");
+
+    assert_eq!(
+        swarm
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Swarm Cluster"]
+    );
+    assert_eq!(
+        generic_explorers
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Independent Marauder"]
+    );
+    assert_eq!(
+        armadas
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Swarm Horde"]
+    );
+}
+
+#[test]
+fn target_filters_use_generated_metadata_not_names_or_counter_ship_ids() {
+    let catalog =
+        StaticCatalog::from_json(TARGET_FILTER_SOURCE_FIXTURE).expect("target catalog parses");
+
+    let options = catalog.target_filter_options();
+    let faction_options = options
+        .factions
+        .iter()
+        .map(|option| (option.id.as_str(), option.label.as_str()))
+        .collect::<Vec<_>>();
+    let gorn_targets = catalog.search_target_families_filtered("", "gorn-hunting-pack", "all");
+    let mirror_targets = catalog.search_target_families_filtered("", "mirror-universe", "all");
+    let generic_targets = catalog.search_target_families_filtered("", "generic", "all");
+
+    assert_eq!(
+        faction_options,
+        vec![
+            ("generic", "Generic"),
+            ("gorn-hunting-pack", "Gorn Hunting Pack")
+        ]
+    );
+    assert_eq!(
+        gorn_targets
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Acrocanth"]
+    );
+    assert!(mirror_targets.is_empty());
+    assert_eq!(
+        generic_targets
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Alliance Galor-class"]
+    );
+}
+
+#[test]
+fn embedded_catalog_groups_gorn_hunting_pack_targets_under_one_faction_filter() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let options = catalog.target_filter_options();
+    let faction_ids = options
+        .factions
+        .iter()
+        .map(|option| option.id.as_str())
+        .collect::<Vec<_>>();
+    let gorn_targets = catalog.search_target_families_filtered("", "gorn-hunting-pack", "all");
+
+    assert!(faction_ids.contains(&"gorn-hunting-pack"));
+    assert!(!faction_ids.contains(&"acrocanth"));
+    assert!(!faction_ids.contains(&"pteran"));
+    assert!(!faction_ids.contains(&"macronyx"));
+    assert_eq!(
+        gorn_targets
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Acrocanth", "Macronyx", "Pteran"]
+    );
+}
+
+#[test]
+fn embedded_catalog_groups_mirror_universe_targets_under_nsea_counter_filter() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let options = catalog.target_filter_options();
+    let faction_ids = options
+        .factions
+        .iter()
+        .map(|option| option.id.as_str())
+        .collect::<Vec<_>>();
+    let mirror_targets = catalog.search_target_families_filtered("", "mirror-universe", "all");
+
+    assert!(faction_ids.contains(&"mirror-universe"));
+    assert!(!faction_ids.contains(&"alliance-galor-class"));
+    assert!(!faction_ids.contains(&"imperial-starfleet-warship"));
+    assert!(!faction_ids.contains(&"romulan-republic-cruiser"));
+    assert_eq!(
+        mirror_targets
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            "Alliance Bird-of-Prey",
+            "Alliance Galor-class",
+            "Alliance Recon",
+            "Alliance Warbird",
+            "Imperial Starfleet Cruiser",
+            "Imperial Starfleet Exterminator",
+            "Imperial Starfleet Planet Harvester",
+            "Imperial Starfleet Warship",
+            "Romulan Republic Cruiser",
+            "Romulan Republic Dreadnought",
+            "Romulan Republic Miner",
+            "Romulan Republic Sentry",
+        ])
+    );
+}
+
+#[test]
+fn embedded_catalog_groups_franklin_countered_targets_under_swarm_filter() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let options = catalog.target_filter_options();
+    let faction_ids = options
+        .factions
+        .iter()
+        .map(|option| option.id.as_str())
+        .collect::<Vec<_>>();
+    let swarm_targets = catalog.search_target_families_filtered("", "swarm", "all");
+
+    assert!(faction_ids.contains(&"swarm"));
+    assert!(!faction_ids.contains(&"hostile-battleship"));
+    assert_eq!(
+        swarm_targets
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            "HOSTILE BATTLESHIP",
+            "SWARM CLUSTER",
+            "SWARM HORDE",
+            "Swarm Agressor"
+        ])
+    );
+}
+
+#[test]
+fn embedded_catalog_faction_filters_do_not_fall_back_to_target_family_names() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let faction_options = catalog.target_filter_options().factions;
+    let faction_labels = faction_options
+        .into_iter()
+        .map(|option| (option.id, option.label))
+        .collect::<BTreeMap<_, _>>();
+
+    assert_eq!(
+        faction_labels.get("elite-solo-waves").map(String::as_str),
+        Some("Elite Solo Waves")
+    );
+    assert_eq!(
+        faction_labels.get("continuum").map(String::as_str),
+        Some("Continuum")
+    );
+    assert_eq!(
+        faction_labels.get("wok-augment").map(String::as_str),
+        Some("WoK Augment")
+    );
+    assert!(!faction_labels.contains_key("t-ab"));
+    assert!(!faction_labels.contains_key("revenant-loop-ev"));
+    assert!(!faction_labels.contains_key("hijacked"));
+
+    let faction_ids = catalog
+        .target_filter_options()
+        .factions
+        .into_iter()
+        .map(|option| option.id)
+        .collect::<BTreeSet<_>>();
+
+    assert_eq!(
+        faction_ids,
+        BTreeSet::from([
+            "academy".to_string(),
+            "academy-nus-braka".to_string(),
+            "actian".to_string(),
+            "aggregation".to_string(),
+            "borg".to_string(),
+            "breen-warship".to_string(),
+            "delta-quadrant".to_string(),
+            "fcm".to_string(),
+            "federation".to_string(),
+            "generic".to_string(),
+            "gorn-hunting-pack".to_string(),
+            "elite-solo-waves".to_string(),
+            "continuum".to_string(),
+            "klingon".to_string(),
+            "krenim".to_string(),
+            "mirror-universe".to_string(),
+            "romulan".to_string(),
+            "swarm".to_string(),
+            "texas-class".to_string(),
+            "v-ger-fighter".to_string(),
+            "wok-augment".to_string(),
+            "xindi-aquatic".to_string(),
+        ])
+    );
+    assert!(!faction_ids.contains("academy-training-drone"));
+    assert!(!faction_ids.contains("ferengi-plunderer"));
+    assert!(!faction_ids.contains("texas-class-invader"));
+    assert!(!faction_ids.contains("charged-temporal-dreadnought"));
+}
+
+#[test]
+fn embedded_catalog_groups_monaveen_countered_targets_under_texas_class_filter() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let texas_targets = catalog.search_target_families_filtered("", "texas-class", "all");
+
+    assert_eq!(
+        texas_targets
+            .iter()
+            .map(|family| family.display_name.as_str())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            "Automated Shipyard",
+            "Texas-class",
+            "Texas-class Invader",
+            "Texas-class Sentry",
+            "Texas-class Supply Ship",
+        ])
+    );
+}
+
+#[test]
+fn embedded_catalog_groups_aggregation_targets_under_aggregation_filter() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let aggregation_targets = catalog.search_target_families_filtered("", "aggregation", "all");
+
+    let aggregation_targets = aggregation_targets
+        .iter()
+        .map(|family| family.display_name.as_str())
+        .collect::<BTreeSet<_>>();
+    assert!(aggregation_targets.is_superset(&BTreeSet::from([
+        "Aggregation Capo",
+        "Aggregation Exploiter",
+        "Aggregation Extractor ★",
+        "Aggregation Pawn",
+        "Aggregation Underboss",
+    ])));
+}
+
 const FIXTURE: &str = r#"{
   "build_label": "test-fixture",
   "research": {
@@ -431,6 +726,83 @@ const TARGET_FAMILY_FIXTURE: &str = r#"{
       "family_name": "Orion Trader",
       "class": "hostile",
       "level": 39
+    }
+  ]
+}"#;
+
+const TARGET_FILTER_FIXTURE: &str = r#"{
+  "build_label": "target-filter-fixture",
+  "game_data_version": "static-test-v1",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "targets": [
+    {
+      "id": "swarm-cluster-35",
+      "display_name": "Swarm Cluster 35",
+      "family_id": "swarm-cluster",
+      "family_name": "Swarm Cluster",
+      "class": "hostile",
+      "level": 35,
+      "hull_type": "interceptor",
+      "faction_filter_id": "swarm",
+      "faction_filter_label": "Swarm",
+      "specialty_ship_ids": ["franklin", "franklin-a"]
+    },
+    {
+      "id": "swarm-horde-40",
+      "display_name": "Swarm Horde 40",
+      "family_id": "swarm-horde",
+      "family_name": "Swarm Horde",
+      "class": "hostile",
+      "level": 40,
+      "hull_type": "armada",
+      "faction_filter_id": "swarm",
+      "faction_filter_label": "Swarm",
+      "specialty_ship_ids": ["franklin", "franklin-a"]
+    },
+    {
+      "id": "independent-marauder-40",
+      "display_name": "Independent Marauder 40",
+      "family_id": "independent-marauder",
+      "family_name": "Independent Marauder",
+      "class": "hostile",
+      "level": 40,
+      "faction": "neutral",
+      "hull_type": "explorer"
+    }
+  ]
+}"#;
+
+const TARGET_FILTER_SOURCE_FIXTURE: &str = r#"{
+  "build_label": "target-filter-source-fixture",
+  "game_data_version": "static-test-v1",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "targets": [
+    {
+      "id": "acrocanth-40",
+      "display_name": "Acrocanth 40",
+      "family_id": "acrocanth",
+      "family_name": "Acrocanth",
+      "class": "hostile",
+      "level": 40,
+      "hull_type": "battleship",
+      "faction_filter_id": "gorn-hunting-pack",
+      "faction_filter_label": "Gorn Hunting Pack"
+    },
+    {
+      "id": "alliance-galor-40",
+      "display_name": "Alliance Galor-class 40",
+      "family_id": "alliance-galor",
+      "family_name": "Alliance Galor-class",
+      "class": "hostile",
+      "level": 40,
+      "hull_type": "explorer",
+      "specialty_ship_ids": ["3759537032"]
     }
   ]
 }"#;
