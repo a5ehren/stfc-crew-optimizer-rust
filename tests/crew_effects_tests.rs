@@ -256,6 +256,44 @@ fn ranked_effect_values_fail_closed_for_invalid_rank_inputs() {
     );
 }
 
+#[test]
+fn burning_probability_enables_conditional_bridge_damage_bonus() {
+    let combat_catalog = CombatStaticCatalog::from_json(BURNING_EFFECT_FIXTURE).expect("combat");
+    let bridge = officer(
+        "bridge",
+        "Burning Punisher",
+        None,
+        Some("side-burning-damage"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+    let below = officer(
+        "below",
+        "Neelix Style Below",
+        None,
+        None,
+        Some("below-burning"),
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[
+            CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge),
+            CrewMemberEffectInput::new(&below, OfficerRole::BelowDeck),
+        ],
+    )
+    .expect("burning synergy supported");
+
+    assert_eq!(state.conditions.burning_enemy, 0.85);
+    assert!((state.modifiers.all_damage - 0.425).abs() < 0.000001);
+}
+
 fn assert_close(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() < 1e-12,
@@ -383,6 +421,42 @@ const COMBAT_EFFECT_FIXTURE: &str = r#"{
       "modifier_label": "all damage",
       "op": "BUFFOPERATION_ADD",
       "values": [],
+      "show_percentage": true
+    }]
+  }
+}"#;
+
+const BURNING_EFFECT_FIXTURE: &str = r#"{
+  "build_label": "burning-effect-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "below-burning": [{
+      "source_id": "below-burning",
+      "source_name": "Apply Burning",
+      "modifier_code": "0",
+      "modifier_label": "apply burning",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.0],
+      "attributes": {
+        "condition": "burning_enemy",
+        "chance": 0.85
+      },
+      "show_percentage": true
+    }],
+    "side-burning-damage": [{
+      "source_id": "side-burning-damage",
+      "source_name": "Burning Damage",
+      "modifier_code": "2",
+      "modifier_label": "all damage",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.50],
+      "attributes": {
+        "requires_condition": "burning_enemy"
+      },
       "show_percentage": true
     }]
   }

@@ -71,6 +71,7 @@ pub fn evaluate_crew_effects(
     members: &[CrewMemberEffectInput<'_>],
 ) -> Result<CrewEffectState, EffectSupportError> {
     let mut state = CrewEffectState::default();
+    let mut deferred = Vec::new();
 
     for member in members {
         apply_static_officer_bonuses(&mut state, member.officer, member.role);
@@ -90,8 +91,15 @@ pub fn evaluate_crew_effects(
         }
 
         for effect in effects {
-            apply_direct_effect(&mut state, objective, member.officer.rank, effect)?;
+            if apply_condition_source(&mut state, effect)? {
+                continue;
+            }
+            deferred.push((member.officer.rank, effect));
         }
+    }
+
+    for (rank, effect) in deferred {
+        apply_direct_or_conditional_effect(&mut state, objective, rank, effect)?;
     }
 
     Ok(state)
@@ -123,7 +131,57 @@ fn role_ability_id(officer: &OwnedOfficer, role: OfficerRole) -> Option<&String>
     }
 }
 
-fn apply_direct_effect(
+fn apply_condition_source(
+    state: &mut CrewEffectState,
+    effect: &CombatModifierEffect,
+) -> Result<bool, EffectSupportError> {
+    let Some(condition) = effect
+        .attributes
+        .get("condition")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(false);
+    };
+    let chance = effect
+        .attributes
+        .get("chance")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
+
+    match condition {
+        "burning_enemy" => {
+            state.conditions.burning_enemy =
+                1.0 - (1.0 - state.conditions.burning_enemy) * (1.0 - chance);
+            Ok(true)
+        }
+        _ => Err(EffectSupportError::UnsupportedCondition {
+            source_id: effect.source_id.clone(),
+        }),
+    }
+}
+
+fn required_condition_probability(
+    state: &CrewEffectState,
+    effect: &CombatModifierEffect,
+) -> Result<f64, EffectSupportError> {
+    let Some(condition) = effect
+        .attributes
+        .get("requires_condition")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return Ok(1.0);
+    };
+
+    match condition {
+        "burning_enemy" => Ok(state.conditions.burning_enemy),
+        _ => Err(EffectSupportError::UnsupportedCondition {
+            source_id: effect.source_id.clone(),
+        }),
+    }
+}
+
+fn apply_direct_or_conditional_effect(
     state: &mut CrewEffectState,
     objective: Objective,
     rank: u32,
@@ -139,7 +197,8 @@ fn apply_direct_effect(
         });
     }
 
-    let raw_value = ranked_effect_value(effect, rank)?;
+    let raw_value =
+        ranked_effect_value(effect, rank)? * required_condition_probability(state, effect)?;
     let value = signed_value_for_operation(&effect.op, raw_value).ok_or_else(|| {
         EffectSupportError::UnsupportedOperation {
             source_id: effect.source_id.clone(),
