@@ -1,6 +1,8 @@
 use serde_json::json;
+use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::exact_optimizer::{
     bridge_combination_count, exact_role_pools, select_exact_ship_candidates,
+    solve_exact_below_deck, BelowDeckSearchInput,
 };
 use stfc_crew_optimizer_rust::core::optimizer::SearchedShipReason;
 use stfc_crew_optimizer_rust::core::optimizer::{
@@ -109,6 +111,58 @@ fn exact_role_pools_filter_pvp_and_noncombat_role_skills() {
     );
 }
 
+#[test]
+fn below_deck_solver_matches_bruteforce_for_supported_effects() {
+    let static_catalog = StaticCatalog::from_json(BELOW_DECK_FIXTURE).expect("static catalog");
+    let combat_catalog = CombatStaticCatalog::from_json(BELOW_DECK_COMBAT_FIXTURE).expect("combat");
+    let profile = PlayerProfile::from_snapshot(&below_deck_snapshot(), &static_catalog);
+    let pools = exact_role_pools(&profile.owned_officers, Objective::KillsPerHull);
+    let ship = profile
+        .owned_ships
+        .iter()
+        .find(|ship| ship.ship_id == "player-ship")
+        .expect("ship");
+    let captain = pools
+        .captains
+        .iter()
+        .find(|officer| officer.officer_id == "cap")
+        .expect("captain");
+    let first = pools
+        .bridge
+        .iter()
+        .find(|officer| officer.officer_id == "side-a")
+        .expect("side a");
+    let second = pools
+        .bridge
+        .iter()
+        .find(|officer| officer.officer_id == "side-b")
+        .expect("side b");
+
+    let solved = solve_exact_below_deck(BelowDeckSearchInput {
+        combat_catalog: &combat_catalog,
+        objective: Objective::KillsPerHull,
+        ship,
+        captain,
+        first_bridge: first,
+        second_bridge: second,
+        below_deck_pool: &pools.below_deck,
+        slots: 2,
+    })
+    .expect("below-deck solves");
+
+    assert_eq!(
+        solved
+            .officers
+            .iter()
+            .map(|officer| officer.officer_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["below-burning", "below-iso"]
+    );
+    assert!(solved.branches_evaluated > 0);
+    assert_eq!(solved.branches_pruned, 0);
+    assert!(solved.score > 0.0);
+}
+
 fn ship_policy_snapshot(include_counter: bool) -> RawSnapshot {
     let mut snapshot = RawSnapshot::default();
     let mut ships = vec![
@@ -201,6 +255,42 @@ fn role_filter_snapshot() -> RawSnapshot {
     snapshot
 }
 
+fn below_deck_snapshot() -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-ship".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-ship",
+                "hull": "ship-real",
+                "level": 1,
+                "tier": 1
+            }),
+        );
+    for oid in [
+        "cap",
+        "side-a",
+        "side-b",
+        "below-iso",
+        "below-burning",
+        "below-weak",
+    ] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":1,"level":1}),
+            );
+    }
+    snapshot
+}
+
 const ROLE_FILTER_FIXTURE: &str = r#"{
   "build_label":"role-filter-fixture",
   "research": {},
@@ -245,4 +335,46 @@ const SHIP_POLICY_FIXTURE: &str = r#"{
     {"id": "ship-battleship", "display_name": "Triangle", "hull_type": "battleship", "attack": 100.0, "defense": 100.0, "hull": 1000.0}
   ],
   "officers": []
+}"#;
+
+const BELOW_DECK_FIXTURE: &str = r#"{
+  "build_label":"below-deck-fixture",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "targets": [],
+  "ships": [{
+    "id":"ship-real",
+    "display_name":"Real Ship",
+    "hull_type":"battleship",
+    "attack":100.0,
+    "defense":100.0,
+    "hull":1000.0
+  }],
+  "officers": [
+    {"id":"cap","display_name":"Captain","captain_ability_id":"cap-hostile"},
+    {"id":"side-a","display_name":"Side A","officer_ability_id":"side-burning-damage"},
+    {"id":"side-b","display_name":"Side B","officer_ability_id":"side-hostile"},
+    {"id":"below-iso","display_name":"Below Iso","below_deck_ability_id":"below-iso"},
+    {"id":"below-burning","display_name":"Below Burning","below_deck_ability_id":"below-burning"},
+    {"id":"below-weak","display_name":"Below Weak","below_deck_ability_id":"below-weak"}
+  ]
+}"#;
+
+const BELOW_DECK_COMBAT_FIXTURE: &str = r#"{
+  "build_label": "below-deck-combat-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "below-iso": [{"source_id":"below-iso","source_name":"Iso","modifier_code":"707","modifier_label":"isolytic","op":"BUFFOPERATION_ADD","values":[0.20],"show_percentage":true}],
+    "below-burning": [{"source_id":"below-burning","source_name":"Burning","modifier_code":"0","modifier_label":"burning","op":"BUFFOPERATION_ADD","values":[0.0],"attributes":{"condition":"burning_enemy","chance":0.85},"show_percentage":true}],
+    "below-weak": [{"source_id":"below-weak","source_name":"Weak","modifier_code":"61","modifier_label":"hull","op":"BUFFOPERATION_ADD","values":[0.01],"show_percentage":true}],
+    "side-burning-damage": [{"source_id":"side-burning-damage","source_name":"Burning Damage","modifier_code":"2","modifier_label":"damage","op":"BUFFOPERATION_ADD","values":[0.50],"attributes":{"requires_condition":"burning_enemy"},"show_percentage":true}],
+    "cap-hostile": [{"source_id":"cap-hostile","source_name":"Captain Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-hostile": [{"source_id":"side-hostile","source_name":"Side Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}]
+  }
 }"#;

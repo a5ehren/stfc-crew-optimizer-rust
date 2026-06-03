@@ -2,6 +2,9 @@ use std::{cmp::Ordering, collections::BTreeSet};
 
 use crate::core::combat_modifiers::ModifierTotals;
 use crate::core::combat_static_catalog::CombatStaticCatalog;
+use crate::core::crew_effects::{
+    evaluate_crew_effects, CrewEffectState, CrewMemberEffectInput, EffectSupportError, OfficerRole,
+};
 use crate::core::optimizer::{
     Objective, OptimizationReport, OptimizationRequest, SearchedShipAudit, SearchedShipReason,
 };
@@ -22,6 +25,26 @@ pub struct ExactRolePools {
     pub below_deck: Vec<OwnedOfficer>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct BelowDeckSearchInput<'a> {
+    pub combat_catalog: &'a CombatStaticCatalog,
+    pub objective: Objective,
+    pub ship: &'a OwnedShip,
+    pub captain: &'a OwnedOfficer,
+    pub first_bridge: &'a OwnedOfficer,
+    pub second_bridge: &'a OwnedOfficer,
+    pub below_deck_pool: &'a [OwnedOfficer],
+    pub slots: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BelowDeckSearchResult {
+    pub officers: Vec<OwnedOfficer>,
+    pub score: f64,
+    pub branches_evaluated: usize,
+    pub branches_pruned: usize,
+}
+
 pub fn optimize_exact_with_combat(
     _catalog: &StaticCatalog,
     _combat_catalog: &CombatStaticCatalog,
@@ -38,6 +61,38 @@ pub fn optimize_exact_with_combat(
         missing_inputs: vec!["exact optimizer skeleton is not wired yet".to_string()],
         audit: None,
     }
+}
+
+pub fn solve_exact_below_deck(
+    input: BelowDeckSearchInput<'_>,
+) -> Result<BelowDeckSearchResult, EffectSupportError> {
+    let _ = input.ship;
+
+    let bridge_ids = BTreeSet::from([
+        input.captain.officer_id.as_str(),
+        input.first_bridge.officer_id.as_str(),
+        input.second_bridge.officer_id.as_str(),
+    ]);
+    let mut candidates = input
+        .below_deck_pool
+        .iter()
+        .filter(|officer| !bridge_ids.contains(officer.officer_id.as_str()))
+        .collect::<Vec<_>>();
+    candidates.sort_by(|left, right| officer_identity_order(left, right));
+
+    let slots = input.slots.min(candidates.len());
+    let mut search = BelowDeckSearchState::new(input);
+    enumerate_below_deck_combinations(&candidates, slots, 0, &mut Vec::new(), &mut search)?;
+
+    let mut officers = search.best_officers.unwrap_or_default();
+    officers.sort_by(officer_identity_order);
+
+    Ok(BelowDeckSearchResult {
+        officers,
+        score: search.best_score.unwrap_or(0.0),
+        branches_evaluated: search.branches_evaluated,
+        branches_pruned: 0,
+    })
 }
 
 pub fn exact_role_pools(officers: &[OwnedOfficer], _objective: Objective) -> ExactRolePools {
@@ -70,6 +125,105 @@ pub fn exact_role_pools(officers: &[OwnedOfficer], _objective: Objective) -> Exa
         bridge,
         below_deck,
     }
+}
+
+fn effect_bound_score(objective: Objective, effects: &CrewEffectState) -> f64 {
+    let combat_score = effects.modifiers.all_damage
+        + effects.modifiers.isolytic_damage
+        + effects.modifiers.hull_hp
+        + effects.modifiers.shield_hp
+        + effects.modifiers.all_defense
+        + effects.modifiers.all_piercing;
+    match objective {
+        Objective::StandardLoot | Objective::StandardLootPerKill => {
+            combat_score + effects.reward.standard_loot
+        }
+        Objective::ChestLoot => combat_score + effects.reward.chest_loot,
+        Objective::FactionReputation => combat_score + effects.reward.faction_reputation,
+        Objective::KillsPerHull => combat_score,
+    }
+}
+
+struct BelowDeckSearchState<'a> {
+    input: BelowDeckSearchInput<'a>,
+    best_officers: Option<Vec<OwnedOfficer>>,
+    best_score: Option<f64>,
+    branches_evaluated: usize,
+}
+
+impl<'a> BelowDeckSearchState<'a> {
+    fn new(input: BelowDeckSearchInput<'a>) -> Self {
+        Self {
+            input,
+            best_officers: None,
+            best_score: None,
+            branches_evaluated: 0,
+        }
+    }
+
+    fn evaluate(&mut self, selected: &[&OwnedOfficer]) -> Result<(), EffectSupportError> {
+        let mut members = vec![
+            CrewMemberEffectInput::new(self.input.captain, OfficerRole::Captain),
+            CrewMemberEffectInput::new(self.input.first_bridge, OfficerRole::Bridge),
+            CrewMemberEffectInput::new(self.input.second_bridge, OfficerRole::Bridge),
+        ];
+        members.extend(
+            selected
+                .iter()
+                .map(|officer| CrewMemberEffectInput::new(officer, OfficerRole::BelowDeck)),
+        );
+
+        let effects =
+            evaluate_crew_effects(self.input.combat_catalog, self.input.objective, &members)?;
+        let score = effect_bound_score(self.input.objective, &effects);
+        let officers = selected
+            .iter()
+            .map(|officer| (*officer).clone())
+            .collect::<Vec<_>>();
+
+        self.branches_evaluated += 1;
+        if self.best_score.is_none_or(|best_score| score > best_score)
+            || (self.best_score == Some(score)
+                && self.best_officers.as_ref().is_none_or(|best_officers| {
+                    officer_list_order(&officers, best_officers).is_lt()
+                }))
+        {
+            self.best_score = Some(score);
+            self.best_officers = Some(officers);
+        }
+
+        Ok(())
+    }
+}
+
+fn enumerate_below_deck_combinations<'a>(
+    candidates: &[&'a OwnedOfficer],
+    slots: usize,
+    start: usize,
+    selected: &mut Vec<&'a OwnedOfficer>,
+    search: &mut BelowDeckSearchState<'_>,
+) -> Result<(), EffectSupportError> {
+    if selected.len() == slots {
+        return search.evaluate(selected);
+    }
+
+    let remaining_slots = slots - selected.len();
+    let last_start = candidates.len().saturating_sub(remaining_slots);
+    for index in start..=last_start {
+        selected.push(candidates[index]);
+        enumerate_below_deck_combinations(candidates, slots, index + 1, selected, search)?;
+        selected.pop();
+    }
+
+    Ok(())
+}
+
+fn officer_list_order(left: &[OwnedOfficer], right: &[OwnedOfficer]) -> Ordering {
+    left.iter()
+        .zip(right)
+        .map(|(left, right)| officer_identity_order(left, right))
+        .find(|order| !order.is_eq())
+        .unwrap_or_else(|| left.len().cmp(&right.len()))
 }
 
 pub fn bridge_combination_count(pools: &ExactRolePools) -> usize {
