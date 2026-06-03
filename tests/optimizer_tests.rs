@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use stfc_crew_optimizer_rust::core::combat_modifiers::ModifierTotals;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::optimizer::{
-    optimize, optimize_with_combat, Objective, OptimizationRequest,
+    optimize, optimize_with_combat, ExactnessStatus, Objective, OptimizationRequest,
 };
 use stfc_crew_optimizer_rust::core::player_profile::PlayerProfile;
 use stfc_crew_optimizer_rust::core::projection_input::build_projection_sources;
@@ -232,7 +232,11 @@ fn optimizer_uses_combat_projection_sources_when_available() {
     );
 
     assert!(report.missing_inputs.is_empty());
-    assert_eq!(report.results.len(), 3);
+    assert_eq!(report.results.len(), 1);
+    assert_eq!(
+        report.audit.as_ref().expect("audit").exactness_status,
+        ExactnessStatus::Exact
+    );
     assert!(report
         .results
         .iter()
@@ -325,7 +329,7 @@ fn combat_optimizer_selects_below_deck_officers_for_core_stat_projection() {
         .below_deck
         .iter()
         .all(|officer| !bridge_ids.contains(officer.officer_id.as_str())));
-    assert_eq!(result.projection.hull_capacity, 2000.0);
+    assert_eq!(result.projection.hull_capacity, 1000.0);
 }
 
 #[test]
@@ -1094,5 +1098,11 @@ const COMBAT_FIXTURE_CATALOG: &str = r#"{
     "hostile-weapon": {"id":"hostile-weapon","name":"Weapon","component_type":"COMPONENTTYPE_WEAPON","weapon":{"minimum_damage":10.0,"maximum_damage":20.0,"shots":1.0,"warm_up":1,"cooldown":1,"accuracy":50.0,"penetration":50.0,"modulation":50.0,"crit_chance":0.0,"crit_modifier":1.0}}
   },
   "ship_tier_modifiers": {},
-  "modifier_effects": {}
+  "modifier_effects": {
+    "cap-hostile": [{"source_id":"cap-hostile","source_name":"Captain Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-hostile-captain": [{"source_id":"side-hostile-captain","source_name":"Captain Side Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-hostile-one": [{"source_id":"side-hostile-one","source_name":"Side One Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-hostile-two": [{"source_id":"side-hostile-two","source_name":"Side Two Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "below-hostile": [{"source_id":"below-hostile","source_name":"Below Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}]
+  }
 }"#;

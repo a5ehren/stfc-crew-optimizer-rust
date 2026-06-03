@@ -1,14 +1,16 @@
 use serde_json::json;
+use stfc_crew_optimizer_rust::core::combat_modifiers::ModifierTotals;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::exact_optimizer::{
-    bridge_combination_count, exact_role_pools, select_exact_ship_candidates,
-    solve_exact_below_deck, BelowDeckSearchInput,
+    bridge_combination_count, exact_role_pools, optimize_exact_with_combat,
+    select_exact_ship_candidates, solve_exact_below_deck, BelowDeckSearchInput,
 };
-use stfc_crew_optimizer_rust::core::optimizer::SearchedShipReason;
 use stfc_crew_optimizer_rust::core::optimizer::{
-    ExactnessStatus, Objective, OptimizationAudit, ProjectionCacheAudit,
+    ExactnessStatus, Objective, OptimizationAudit, OptimizationRequest, ProjectionCacheAudit,
+    SearchedShipReason,
 };
 use stfc_crew_optimizer_rust::core::player_profile::PlayerProfile;
+use stfc_crew_optimizer_rust::core::projection_input::build_projection_sources;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
 
@@ -163,6 +165,48 @@ fn below_deck_solver_matches_bruteforce_for_supported_effects() {
     assert!(solved.score > 0.0);
 }
 
+#[test]
+fn exact_search_returns_one_exact_winner_for_policy_selected_ship() {
+    let catalog = StaticCatalog::from_json(EXACT_SEARCH_FIXTURE).expect("static catalog");
+    let combat_catalog =
+        CombatStaticCatalog::from_json(EXACT_SEARCH_COMBAT_FIXTURE).expect("combat catalog");
+    let snapshot = exact_search_snapshot();
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+    let projection_sources = build_projection_sources(&snapshot, &combat_catalog);
+
+    let report = optimize_exact_with_combat(
+        &catalog,
+        &combat_catalog,
+        &projection_sources,
+        ModifierTotals::default(),
+        &profile,
+        OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
+    );
+
+    let audit = report.audit.as_ref().expect("exact audit");
+    assert_eq!(audit.exactness_status, ExactnessStatus::Exact);
+    assert_eq!(audit.searched_ships.len(), 1);
+    assert_eq!(
+        audit.searched_ships[0].reason,
+        SearchedShipReason::HardCounter
+    );
+    assert_eq!(report.results.len(), 1);
+    let result = &report.results[0];
+    assert_eq!(result.ship.ship_id, "player-real-ship");
+    assert_eq!(result.crew.captain.officer_id, "cap");
+    assert_eq!(
+        result
+            .crew
+            .below_deck
+            .iter()
+            .map(|officer| officer.officer_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["below-burning", "below-iso"]
+    );
+    assert!(audit.bridge_combinations_evaluated > 0);
+    assert!(audit.below_deck_branches_evaluated > 0);
+}
+
 fn ship_policy_snapshot(include_counter: bool) -> RawSnapshot {
     let mut snapshot = RawSnapshot::default();
     let mut ships = vec![
@@ -291,6 +335,43 @@ fn below_deck_snapshot() -> RawSnapshot {
     snapshot
 }
 
+fn exact_search_snapshot() -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-real-ship".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-real-ship",
+                "hull_id": "player-hull",
+                "tier": 1,
+                "level": 1,
+                "components": ["player-armor", "player-shield", "player-engine", "player-weapon"]
+            }),
+        );
+    for oid in [
+        "cap",
+        "side-a",
+        "side-b",
+        "below-iso",
+        "below-burning",
+        "below-weak",
+    ] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":1,"level":1}),
+            );
+    }
+    snapshot
+}
+
 const ROLE_FILTER_FIXTURE: &str = r#"{
   "build_label":"role-filter-fixture",
   "research": {},
@@ -366,6 +447,72 @@ const BELOW_DECK_COMBAT_FIXTURE: &str = r#"{
   "build_label": "below-deck-combat-fixture",
   "hulls": {},
   "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "below-iso": [{"source_id":"below-iso","source_name":"Iso","modifier_code":"707","modifier_label":"isolytic","op":"BUFFOPERATION_ADD","values":[0.20],"show_percentage":true}],
+    "below-burning": [{"source_id":"below-burning","source_name":"Burning","modifier_code":"0","modifier_label":"burning","op":"BUFFOPERATION_ADD","values":[0.0],"attributes":{"condition":"burning_enemy","chance":0.85},"show_percentage":true}],
+    "below-weak": [{"source_id":"below-weak","source_name":"Weak","modifier_code":"61","modifier_label":"hull","op":"BUFFOPERATION_ADD","values":[0.01],"show_percentage":true}],
+    "side-burning-damage": [{"source_id":"side-burning-damage","source_name":"Burning Damage","modifier_code":"2","modifier_label":"damage","op":"BUFFOPERATION_ADD","values":[0.50],"attributes":{"requires_condition":"burning_enemy"},"show_percentage":true}],
+    "cap-hostile": [{"source_id":"cap-hostile","source_name":"Captain Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-hostile": [{"source_id":"side-hostile","source_name":"Side Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}]
+  }
+}"#;
+
+const EXACT_SEARCH_FIXTURE: &str = r#"{
+  "build_label":"exact-search-fixture",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "targets": [{
+    "id":"target-hull-hostile-hull",
+    "display_name":"Hostile 1",
+    "class":"hostile",
+    "level":1,
+    "hull_type":"explorer",
+    "standard_loot":100.0,
+    "chest_loot":100.0,
+    "faction_reputation":10.0,
+    "ship_slots":1,
+    "specialty_ship_id":"ship-real"
+  }],
+  "ships": [{
+    "id":"ship-real",
+    "display_name":"Real Ship",
+    "sync_hull_ids":["player-hull"],
+    "hull_type":"battleship",
+    "attack":1.0,
+    "defense":1.0,
+    "hull":999999.0
+  }],
+  "officers": [
+    {"id":"cap","display_name":"Captain","captain_ability_id":"cap-hostile"},
+    {"id":"side-a","display_name":"Side A","officer_ability_id":"side-burning-damage"},
+    {"id":"side-b","display_name":"Side B","officer_ability_id":"side-hostile"},
+    {"id":"below-iso","display_name":"Below Iso","below_deck_ability_id":"below-iso"},
+    {"id":"below-burning","display_name":"Below Burning","below_deck_ability_id":"below-burning"},
+    {"id":"below-weak","display_name":"Below Weak","below_deck_ability_id":"below-weak"}
+  ]
+}"#;
+
+const EXACT_SEARCH_COMBAT_FIXTURE: &str = r#"{
+  "build_label": "exact-search-combat-fixture",
+  "hulls": {
+    "player-hull": {"id":"player-hull","name":"Player","hull_type":"HULLTYPE_BATTLESHIP","default_component_ids":["player-armor","player-shield","player-engine","player-weapon"]},
+    "hostile-hull": {"id":"hostile-hull","name":"Hostile","hull_type":"HULLTYPE_EXPLORER","default_component_ids":["hostile-armor","hostile-shield","hostile-engine","hostile-weapon"]}
+  },
+  "components": {
+    "player-armor": {"id":"player-armor","name":"Armor","component_type":"COMPONENTTYPE_ARMOR","hull_hp":1000.0,"armor_plating":100.0},
+    "player-shield": {"id":"player-shield","name":"Shield","component_type":"COMPONENTTYPE_SHIELD","shield_hp":500.0,"shield_absorption":100.0,"shield_mitigation":0.8},
+    "player-engine": {"id":"player-engine","name":"Engine","component_type":"COMPONENTTYPE_IMPULSE","dodge":100.0},
+    "player-weapon": {"id":"player-weapon","name":"Weapon","component_type":"COMPONENTTYPE_WEAPON","weapon":{"minimum_damage":100.0,"maximum_damage":300.0,"shots":2.0,"warm_up":1,"cooldown":1,"accuracy":100.0,"penetration":100.0,"modulation":100.0,"crit_chance":0.0,"crit_modifier":1.0}},
+    "hostile-armor": {"id":"hostile-armor","name":"Armor","component_type":"COMPONENTTYPE_ARMOR","hull_hp":1000.0,"armor_plating":150.0},
+    "hostile-shield": {"id":"hostile-shield","name":"Shield","component_type":"COMPONENTTYPE_SHIELD","shield_hp":500.0,"shield_absorption":150.0,"shield_mitigation":0.8},
+    "hostile-engine": {"id":"hostile-engine","name":"Engine","component_type":"COMPONENTTYPE_IMPULSE","dodge":150.0},
+    "hostile-weapon": {"id":"hostile-weapon","name":"Weapon","component_type":"COMPONENTTYPE_WEAPON","weapon":{"minimum_damage":10.0,"maximum_damage":20.0,"shots":1.0,"warm_up":1,"cooldown":1,"accuracy":50.0,"penetration":50.0,"modulation":50.0,"crit_chance":0.0,"crit_modifier":1.0}}
+  },
   "ship_tier_modifiers": {},
   "client_ship_stat_lookup": {},
   "officer_core_stat_thresholds": {},

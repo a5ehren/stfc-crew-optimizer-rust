@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::combat_modifiers::ModifierTotals;
 use crate::core::combat_static_catalog::{CombatStaticCatalog, CombatStaticShip};
+use crate::core::exact_optimizer::optimize_exact_with_combat;
 use crate::core::player_profile::{OwnedOfficer, OwnedShip, PlayerProfile};
 use crate::core::projection::{
     project_single_target_with_context, ProjectionBattleClass, ProjectionContext,
@@ -210,15 +211,13 @@ pub fn optimize_with_combat(
     profile: &PlayerProfile,
     request: OptimizationRequest,
 ) -> OptimizationReport {
-    optimize_inner(
+    optimize_exact_with_combat(
         catalog,
+        combat_catalog,
+        projection_sources,
+        modifier_totals,
         profile,
         request,
-        Some(CombatOptimizationContext {
-            combat_catalog,
-            projection_sources,
-            modifier_totals,
-        }),
     )
 }
 

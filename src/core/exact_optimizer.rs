@@ -1,16 +1,30 @@
-use std::{cmp::Ordering, collections::BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 use crate::core::combat_modifiers::ModifierTotals;
-use crate::core::combat_static_catalog::CombatStaticCatalog;
+use crate::core::combat_static_catalog::{CombatStaticCatalog, CombatStaticShip};
 use crate::core::crew_effects::{
     evaluate_crew_effects, CrewEffectState, CrewMemberEffectInput, EffectSupportError, OfficerRole,
 };
 use crate::core::optimizer::{
-    Objective, OptimizationReport, OptimizationRequest, SearchedShipAudit, SearchedShipReason,
+    CombatProjection, CrewSet, ExactnessStatus, Objective, OptimizationAudit, OptimizationReport,
+    OptimizationRequest, OptimizationResult, ProjectionCacheAudit, SearchedShipAudit,
+    SearchedShipReason,
 };
 use crate::core::player_profile::{OwnedOfficer, OwnedShip, PlayerProfile};
-use crate::core::projection_input::ProjectionSources;
+use crate::core::projection::{
+    project_single_target_with_context, ProjectionBattleClass, ProjectionContext,
+    ProjectionRequest, ProjectionSide,
+};
+use crate::core::projection_input::{PlayerShipProfile, ProjectionSources};
 use crate::core::static_catalog::{StaticCatalog, TargetSpec};
+
+const EXACT_MAX_COMBAT_PROJECTION_ROUNDS: u32 = 100;
+const EXACT_BELOW_DECK_SLOTS: usize = 2;
+const EXACT_ADVISORY_THRESHOLD_MS: u128 = 15_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExactShipCandidate {
@@ -46,20 +60,159 @@ pub struct BelowDeckSearchResult {
 }
 
 pub fn optimize_exact_with_combat(
-    _catalog: &StaticCatalog,
-    _combat_catalog: &CombatStaticCatalog,
-    _projection_sources: &ProjectionSources,
-    _base_modifiers: ModifierTotals,
-    _profile: &PlayerProfile,
+    catalog: &StaticCatalog,
+    combat_catalog: &CombatStaticCatalog,
+    projection_sources: &ProjectionSources,
+    base_modifiers: ModifierTotals,
+    profile: &PlayerProfile,
     request: OptimizationRequest,
 ) -> OptimizationReport {
+    let started = Instant::now();
+    let Some(target) = catalog.target_by_id(&request.target_id).cloned() else {
+        let missing_target = format!(
+            "target {} is missing from static catalog",
+            request.target_id
+        );
+        return unavailable_report(
+            request,
+            None,
+            vec![missing_target],
+            OptimizationAudit {
+                exactness_status: ExactnessStatus::UnavailableMissingInputs,
+                searched_ships: Vec::new(),
+                eligible_captains: 0,
+                eligible_bridge_officers: 0,
+                eligible_below_deck_officers: 0,
+                bridge_combinations_evaluated: 0,
+                below_deck_branches_evaluated: 0,
+                below_deck_branches_pruned: 0,
+                projection_cache: ProjectionCacheAudit::default(),
+                elapsed_ms: 0,
+                advisory_threshold_crossed: false,
+                notes: Vec::new(),
+            },
+            started,
+        );
+    };
+
+    let ship_candidates = select_exact_ship_candidates(profile, &target);
+    let pools = exact_role_pools(&profile.owned_officers, request.objective);
+    let searched_ships = ship_candidates
+        .iter()
+        .map(searched_ship_audit)
+        .collect::<Vec<_>>();
+    let mut audit = OptimizationAudit {
+        exactness_status: ExactnessStatus::Exact,
+        searched_ships,
+        eligible_captains: pools.captains.len(),
+        eligible_bridge_officers: pools.bridge.len(),
+        eligible_below_deck_officers: pools.below_deck.len(),
+        bridge_combinations_evaluated: 0,
+        below_deck_branches_evaluated: 0,
+        below_deck_branches_pruned: 0,
+        projection_cache: ProjectionCacheAudit::default(),
+        elapsed_ms: 0,
+        advisory_threshold_crossed: false,
+        notes: Vec::new(),
+    };
+
+    let mut missing_inputs = profile.missing_inputs.clone();
+    if ship_candidates.is_empty() {
+        missing_inputs.push("no eligible owned ships are available for exact search".to_string());
+    }
+    if pools.captains.is_empty() {
+        missing_inputs.push("no eligible captain candidates are available".to_string());
+    }
+    if pools.bridge.len() < 2 {
+        missing_inputs
+            .push("at least two eligible bridge officer candidates are required".to_string());
+    }
+    if !missing_inputs.is_empty() {
+        audit.exactness_status = ExactnessStatus::UnavailableMissingInputs;
+        return unavailable_report(request, Some(target), missing_inputs, audit, started);
+    }
+
+    let target_ship = match target_combat_ship(combat_catalog, &target) {
+        Ok(target_ship) => target_ship,
+        Err(error) => {
+            audit.exactness_status = ExactnessStatus::UnavailableMissingInputs;
+            return unavailable_report(
+                request,
+                Some(target.clone()),
+                vec![format!(
+                    "target {} is missing combat static data: {error}",
+                    target.id
+                )],
+                audit,
+                started,
+            );
+        }
+    };
+    let projected_profiles = projection_sources
+        .player_ships
+        .iter()
+        .map(|profile| (profile.player_ship_id.as_str(), profile))
+        .collect::<BTreeMap<_, _>>();
+    let battle_class = projection_battle_class_for_target(&target);
+    let mut results = Vec::new();
+    let mut warnings = Vec::new();
+    let mut missing_projection_profiles = Vec::new();
+
+    for candidate in &ship_candidates {
+        let Some(player_profile) = projected_profiles.get(candidate.ship.ship_id.as_str()) else {
+            missing_projection_profiles.push(format!(
+                "ship {} has no live combat projection profile",
+                candidate.ship.ship_id
+            ));
+            continue;
+        };
+        match search_ship_crews(
+            combat_catalog,
+            request.objective,
+            &target,
+            &target_ship,
+            player_profile,
+            base_modifiers,
+            battle_class,
+            &candidate.ship,
+            &pools,
+            &mut audit,
+        ) {
+            Ok(Some(result)) => push_result(&mut results, result),
+            Ok(None) => warnings.push(format!(
+                "ship {} had no projectable exact crew candidates",
+                candidate.ship.ship_id
+            )),
+            Err(error) => {
+                audit.exactness_status = ExactnessStatus::UnavailableUnsupportedEffect;
+                return unavailable_report(
+                    request,
+                    Some(target.clone()),
+                    vec![format!("unsupported officer effect: {error}")],
+                    audit,
+                    started,
+                );
+            }
+        }
+    }
+
+    if results.is_empty() {
+        audit.exactness_status = ExactnessStatus::UnavailableMissingInputs;
+        let mut missing = missing_projection_profiles;
+        if missing.is_empty() {
+            missing.push("no exact combat crew candidates could be projected".to_string());
+        }
+        return unavailable_report(request, Some(target), missing, audit, started);
+    }
+
+    finalize_audit(&mut audit, started);
     OptimizationReport {
         request,
-        target: None,
-        results: Vec::new(),
-        warnings: Vec::new(),
-        missing_inputs: vec!["exact optimizer skeleton is not wired yet".to_string()],
-        audit: None,
+        target: Some(target),
+        results,
+        warnings,
+        missing_inputs: missing_projection_profiles,
+        audit: Some(audit),
     }
 }
 
@@ -93,6 +246,399 @@ pub fn solve_exact_below_deck(
         branches_evaluated: search.branches_evaluated,
         branches_pruned: 0,
     })
+}
+
+fn target_combat_ship(
+    combat_catalog: &CombatStaticCatalog,
+    target: &TargetSpec,
+) -> Result<CombatStaticShip, String> {
+    let Some(target_hull_id) = target.id.strip_prefix("target-hull-") else {
+        return Err("target id does not expose a target-hull combat id".to_string());
+    };
+    if target_hull_id.trim().is_empty() {
+        return Err("target-hull combat id is empty".to_string());
+    }
+    combat_catalog
+        .static_ship(target_hull_id, &[], 1, i64::from(target.level.max(1)))
+        .map_err(|error| error.to_string())
+}
+
+fn search_ship_crews(
+    combat_catalog: &CombatStaticCatalog,
+    objective: Objective,
+    target: &TargetSpec,
+    target_ship: &CombatStaticShip,
+    player_profile: &PlayerShipProfile,
+    base_modifiers: ModifierTotals,
+    battle_class: ProjectionBattleClass,
+    ship: &OwnedShip,
+    pools: &ExactRolePools,
+    audit: &mut OptimizationAudit,
+) -> Result<Option<OptimizationResult>, EffectSupportError> {
+    let mut best = None;
+
+    for captain in &pools.captains {
+        for first_index in 0..pools.bridge.len() {
+            let first = &pools.bridge[first_index];
+            if first.officer_id == captain.officer_id {
+                continue;
+            }
+            for second in pools.bridge.iter().skip(first_index + 1) {
+                if second.officer_id == captain.officer_id || second.officer_id == first.officer_id
+                {
+                    continue;
+                }
+
+                audit.bridge_combinations_evaluated += 1;
+                let below_deck = solve_exact_below_deck(BelowDeckSearchInput {
+                    combat_catalog,
+                    objective,
+                    ship,
+                    captain,
+                    first_bridge: first,
+                    second_bridge: second,
+                    below_deck_pool: &pools.below_deck,
+                    slots: EXACT_BELOW_DECK_SLOTS,
+                })?;
+                audit.below_deck_branches_evaluated += below_deck.branches_evaluated;
+                audit.below_deck_branches_pruned += below_deck.branches_pruned;
+
+                let Some(result) = score_full_candidate(
+                    combat_catalog,
+                    objective,
+                    target,
+                    target_ship,
+                    player_profile,
+                    base_modifiers,
+                    battle_class,
+                    ship,
+                    captain,
+                    first,
+                    second,
+                    below_deck.officers,
+                )?
+                else {
+                    continue;
+                };
+
+                if best
+                    .as_ref()
+                    .is_none_or(|best| result_order(&result, best).is_lt())
+                {
+                    best = Some(result);
+                }
+            }
+        }
+    }
+
+    Ok(best)
+}
+
+fn score_full_candidate(
+    combat_catalog: &CombatStaticCatalog,
+    objective: Objective,
+    target: &TargetSpec,
+    target_ship: &CombatStaticShip,
+    player_profile: &PlayerShipProfile,
+    base_modifiers: ModifierTotals,
+    battle_class: ProjectionBattleClass,
+    ship: &OwnedShip,
+    captain: &OwnedOfficer,
+    first_bridge: &OwnedOfficer,
+    second_bridge: &OwnedOfficer,
+    below_deck: Vec<OwnedOfficer>,
+) -> Result<Option<OptimizationResult>, EffectSupportError> {
+    let members = crew_effect_members(captain, first_bridge, second_bridge, &below_deck);
+    let effects = evaluate_crew_effects(combat_catalog, objective, &members)?;
+    let mut crew_modifiers = base_modifiers;
+    add_modifier_totals(&mut crew_modifiers, effects.modifiers);
+    let Some(mut projection) = combat_projection_for_exact_candidate(
+        target_ship,
+        player_profile,
+        crew_modifiers,
+        battle_class,
+    ) else {
+        return Ok(None);
+    };
+    let reward_per_kill = reward_per_kill(target, objective, &effects);
+    projection.reward_per_kill = reward_per_kill;
+    let score = score_projection(objective, reward_per_kill, &projection);
+
+    Ok(Some(OptimizationResult {
+        ship: ship.clone(),
+        crew: CrewSet {
+            captain: captain.clone(),
+            officers: vec![first_bridge.clone(), second_bridge.clone()],
+            below_deck,
+        },
+        score,
+        score_label: score_label(objective).to_string(),
+        projection,
+        explanation: vec![
+            "exact combat search evaluated this ship's bridge crews exhaustively".to_string(),
+            format!(
+                "projected hull spent per kill {:.0}",
+                projection.hull_spent_per_kill
+            ),
+        ],
+        confidence: "exact".to_string(),
+    }))
+}
+
+fn crew_effect_members<'a>(
+    captain: &'a OwnedOfficer,
+    first_bridge: &'a OwnedOfficer,
+    second_bridge: &'a OwnedOfficer,
+    below_deck: &'a [OwnedOfficer],
+) -> Vec<CrewMemberEffectInput<'a>> {
+    let mut members = vec![
+        CrewMemberEffectInput::new(captain, OfficerRole::Captain),
+        CrewMemberEffectInput::new(first_bridge, OfficerRole::Bridge),
+        CrewMemberEffectInput::new(second_bridge, OfficerRole::Bridge),
+    ];
+    members.extend(
+        below_deck
+            .iter()
+            .map(|officer| CrewMemberEffectInput::new(officer, OfficerRole::BelowDeck)),
+    );
+    members
+}
+
+fn combat_projection_for_exact_candidate(
+    target_ship: &CombatStaticShip,
+    player_profile: &PlayerShipProfile,
+    modifier_totals: ModifierTotals,
+    battle_class: ProjectionBattleClass,
+) -> Option<CombatProjection> {
+    let outgoing = project_single_target_with_context(
+        ProjectionRequest {
+            attacker: player_profile.static_ship.clone(),
+            defender: target_ship.clone(),
+            attacker_modifiers: modifier_totals,
+            defender_modifiers: ModifierTotals::default(),
+            max_rounds: EXACT_MAX_COMBAT_PROJECTION_ROUNDS,
+        },
+        ProjectionContext {
+            battle_class,
+            attacker_side: ProjectionSide::Player,
+            defender_side: ProjectionSide::Hostile,
+        },
+    )
+    .ok()?;
+    if outgoing.defender_final.hull > 0 {
+        return None;
+    }
+
+    let kill_rounds = outgoing
+        .rounds
+        .last()
+        .map(|round| round.round)
+        .unwrap_or(1)
+        .max(1);
+    let incoming = project_single_target_with_context(
+        ProjectionRequest {
+            attacker: target_ship.clone(),
+            defender: player_profile.static_ship.clone(),
+            attacker_modifiers: ModifierTotals::default(),
+            defender_modifiers: modifier_totals,
+            max_rounds: kill_rounds,
+        },
+        ProjectionContext {
+            battle_class,
+            attacker_side: ProjectionSide::Hostile,
+            defender_side: ProjectionSide::Player,
+        },
+    )
+    .ok()?;
+    let hull_capacity = incoming.defender_initial.hull.max(1) as f64;
+    let hull_lost = (incoming.defender_initial.hull - incoming.defender_final.hull).max(0) as f64;
+    let hull_spent_per_kill = if incoming.defender_final.hull == 0 {
+        hull_capacity
+    } else {
+        hull_lost.max(1.0)
+    };
+    let offense = outgoing
+        .rounds
+        .iter()
+        .map(|round| round.shield_damage + round.hull_damage)
+        .sum::<i64>() as f64
+        / f64::from(kill_rounds);
+    let defense = player_profile.static_ship.base.armor_plating
+        + player_profile.static_ship.base.shield_absorption
+        + player_profile.static_ship.base.dodge;
+
+    Some(CombatProjection {
+        offense,
+        defense,
+        hull_capacity,
+        hull_spent_per_kill,
+        kills_per_hull: hull_capacity / hull_spent_per_kill,
+        reward_per_kill: 0.0,
+        survival_margin: incoming.defender_final.hull as f64,
+    })
+}
+
+fn score_projection(
+    objective: Objective,
+    reward_per_kill: f64,
+    projection: &CombatProjection,
+) -> f64 {
+    match objective {
+        Objective::KillsPerHull => projection.kills_per_hull,
+        Objective::StandardLootPerKill => reward_per_kill,
+        _ => reward_per_kill / projection.hull_spent_per_kill.max(1.0),
+    }
+}
+
+fn reward_per_kill(target: &TargetSpec, objective: Objective, effects: &CrewEffectState) -> f64 {
+    match objective {
+        Objective::StandardLoot | Objective::StandardLootPerKill => {
+            target.standard_loot * (1.0 + effects.reward.standard_loot)
+        }
+        Objective::ChestLoot => target.chest_loot * (1.0 + effects.reward.chest_loot),
+        Objective::FactionReputation => {
+            target.faction_reputation * (1.0 + effects.reward.faction_reputation)
+        }
+        Objective::KillsPerHull => 1.0,
+    }
+}
+
+fn score_label(objective: Objective) -> &'static str {
+    match objective {
+        Objective::StandardLoot => "standard loot per hull",
+        Objective::StandardLootPerKill => "standard loot per kill",
+        Objective::ChestLoot => "chest loot per hull",
+        Objective::FactionReputation => "faction reputation per hull",
+        Objective::KillsPerHull => "kills per hull",
+    }
+}
+
+fn add_modifier_totals(total: &mut ModifierTotals, addend: ModifierTotals) {
+    total.all_damage += addend.all_damage;
+    total.shot_count += addend.shot_count;
+    total.all_load_speed += addend.all_load_speed;
+    total.all_reload_speed += addend.all_reload_speed;
+    total.accuracy += addend.accuracy;
+    total.armor_piercing += addend.armor_piercing;
+    total.shield_piercing += addend.shield_piercing;
+    total.dodge += addend.dodge;
+    total.armor += addend.armor;
+    total.shield += addend.shield;
+    total.all_piercing += addend.all_piercing;
+    total.all_defense += addend.all_defense;
+    total.shield_mitigation += addend.shield_mitigation;
+    total.shield_bypass += addend.shield_bypass;
+    total.hull_hp += addend.hull_hp;
+    total.shield_hp += addend.shield_hp;
+    total.crit_chance += addend.crit_chance;
+    total.crit_modifier += addend.crit_modifier;
+    total.shield_repair += addend.shield_repair;
+    total.hull_repair += addend.hull_repair;
+    total.officer_attack += addend.officer_attack;
+    total.officer_defense += addend.officer_defense;
+    total.officer_health += addend.officer_health;
+    total.officer_all += addend.officer_all;
+    total.wave_defense_damage += addend.wave_defense_damage;
+    total.shield_regen_time += addend.shield_regen_time;
+    total.isolytic_damage += addend.isolytic_damage;
+    total.isolytic_defense += addend.isolytic_defense;
+    total.apex_barrier += addend.apex_barrier;
+    total.hyperthermic_stabilizer += addend.hyperthermic_stabilizer;
+    total.hyperthermic_decay += addend.hyperthermic_decay;
+}
+
+fn push_result(results: &mut Vec<OptimizationResult>, result: OptimizationResult) {
+    results.push(result);
+    results.sort_by(result_order);
+}
+
+fn unavailable_report(
+    request: OptimizationRequest,
+    target: Option<TargetSpec>,
+    missing_inputs: Vec<String>,
+    mut audit: OptimizationAudit,
+    started: Instant,
+) -> OptimizationReport {
+    finalize_audit(&mut audit, started);
+    OptimizationReport {
+        request,
+        target,
+        results: Vec::new(),
+        warnings: Vec::new(),
+        missing_inputs,
+        audit: Some(audit),
+    }
+}
+
+fn finalize_audit(audit: &mut OptimizationAudit, started: Instant) {
+    audit.elapsed_ms = started.elapsed().as_millis();
+    audit.advisory_threshold_crossed = audit.elapsed_ms >= EXACT_ADVISORY_THRESHOLD_MS;
+    if audit.advisory_threshold_crossed
+        && !audit
+            .notes
+            .iter()
+            .any(|note| note == "exact crew search exceeded 15s target")
+    {
+        audit
+            .notes
+            .push("exact crew search exceeded 15s target".to_string());
+    }
+}
+
+fn projection_battle_class_for_target(target: &TargetSpec) -> ProjectionBattleClass {
+    let search_text = format!(
+        "{} {} {}",
+        target.target_class, target.family_name, target.display_name
+    )
+    .to_lowercase();
+    if search_text.contains("wave") && search_text.contains("defense") {
+        ProjectionBattleClass::WaveDefense
+    } else if target.target_class == "armada" {
+        ProjectionBattleClass::Armada
+    } else if target.target_class == "hostile" {
+        ProjectionBattleClass::StandardHostile
+    } else {
+        ProjectionBattleClass::Other
+    }
+}
+
+fn result_order(left: &OptimizationResult, right: &OptimizationResult) -> Ordering {
+    right
+        .score
+        .total_cmp(&left.score)
+        .then_with(|| left.ship.ship_id.cmp(&right.ship.ship_id))
+        .then_with(|| {
+            left.crew
+                .captain
+                .officer_id
+                .cmp(&right.crew.captain.officer_id)
+        })
+        .then_with(|| {
+            left.crew
+                .officers
+                .iter()
+                .map(|officer| officer.officer_id.as_str())
+                .cmp(
+                    right
+                        .crew
+                        .officers
+                        .iter()
+                        .map(|officer| officer.officer_id.as_str()),
+                )
+        })
+        .then_with(|| {
+            left.crew
+                .below_deck
+                .iter()
+                .map(|officer| officer.officer_id.as_str())
+                .cmp(
+                    right
+                        .crew
+                        .below_deck
+                        .iter()
+                        .map(|officer| officer.officer_id.as_str()),
+                )
+        })
 }
 
 pub fn exact_role_pools(officers: &[OwnedOfficer], _objective: Objective) -> ExactRolePools {
