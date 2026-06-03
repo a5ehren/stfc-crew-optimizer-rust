@@ -188,7 +188,7 @@ fn large_role_snapshot(count: usize) -> RawSnapshot {
 
 fn role_filter_snapshot() -> RawSnapshot {
     let mut snapshot = RawSnapshot::default();
-    for id in ["cap", "pvp", "cargo", "side", "below"] {
+    for id in ["cap", "pvp", "cargo", "below-pvp", "side", "below"] {
         snapshot
             .by_type
             .entry("officer".to_string())
@@ -213,6 +213,7 @@ const ROLE_FILTER_FIXTURE: &str = r#"{
     {"id":"cap","display_name":"Hostile Captain","captain_ability_id":"cap-hostile","officer_ability_id":"side-cap"},
     {"id":"pvp","display_name":"PvP Captain","captain_ability_id":"cap-pvp","captain_ability_pvp_only":true,"officer_ability_id":"side-pvp","officer_ability_pvp_only":true},
     {"id":"cargo","display_name":"Cargo Specialist","captain_ability_id":"cap-cargo","captain_ability_non_combat_only":true,"officer_ability_id":"side-cargo","officer_ability_non_combat_only":true,"below_deck_ability_id":"below-cargo","below_deck_ability_non_combat_only":true},
+    {"id":"below-pvp","display_name":"PvP Below","below_deck_ability_id":"below-pvp","below_deck_ability_pvp_only":true},
     {"id":"side","display_name":"Hostile Side","officer_ability_id":"side-hostile"},
     {"id":"below","display_name":"Hostile Below","below_deck_ability_id":"below-hostile"}
   ]
