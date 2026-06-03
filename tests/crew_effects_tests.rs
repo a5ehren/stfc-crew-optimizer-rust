@@ -51,7 +51,8 @@ fn evaluates_direct_officer_and_ability_modifiers() {
     )
     .expect("effects supported");
 
-    assert_eq!(state.reward.standard_loot, 0.20);
+    assert_close(state.reward.standard_loot, 0.60);
+    assert_close(state.reward.chest_loot, 0.40);
     assert_eq!(state.modifiers.isolytic_damage, 0.15);
     assert_eq!(state.modifiers.hull_hp, 0.25);
     assert_eq!(state.bridge_attack_bonus, 0.25);
@@ -85,6 +86,13 @@ fn relevant_unknown_modifier_fails_closed() {
             source_id: "cap-unknown".to_string(),
             modifier_code: "999999".to_string(),
         }
+    );
+}
+
+fn assert_close(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() < 1e-12,
+        "expected {expected}, got {actual}"
     );
 }
 

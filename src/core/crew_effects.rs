@@ -101,6 +101,9 @@ fn apply_static_officer_bonuses(
 
     state.bridge_attack_bonus += officer.spec.attack_bonus * weight;
     state.bridge_defense_bonus += officer.spec.defense_bonus * weight;
+    state.reward.standard_loot += officer.spec.loot_bonus * weight;
+    state.reward.chest_loot += officer.spec.loot_bonus * weight;
+    state.reward.faction_reputation += officer.spec.rep_bonus * weight;
 }
 
 fn role_ability_id(officer: &OwnedOfficer, role: OfficerRole) -> Option<&String> {
