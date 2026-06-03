@@ -1,0 +1,181 @@
+use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
+use stfc_crew_optimizer_rust::core::crew_effects::{
+    evaluate_crew_effects, CrewMemberEffectInput, EffectSupportError, OfficerRole,
+};
+use stfc_crew_optimizer_rust::core::optimizer::Objective;
+use stfc_crew_optimizer_rust::core::player_profile::OwnedOfficer;
+use stfc_crew_optimizer_rust::core::static_catalog::OfficerSpec;
+
+#[test]
+fn evaluates_direct_officer_and_ability_modifiers() {
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
+    let captain = officer(
+        "captain",
+        "Captain",
+        Some("cap-loot"),
+        None,
+        None,
+        0.10,
+        0.05,
+        0.20,
+    );
+    let bridge = officer(
+        "bridge",
+        "Bridge",
+        None,
+        Some("side-iso"),
+        None,
+        0.05,
+        0.03,
+        0.0,
+    );
+    let below = officer(
+        "below",
+        "Below",
+        None,
+        None,
+        Some("below-hull"),
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::StandardLoot,
+        &[
+            CrewMemberEffectInput::new(&captain, OfficerRole::Captain),
+            CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge),
+            CrewMemberEffectInput::new(&below, OfficerRole::BelowDeck),
+        ],
+    )
+    .expect("effects supported");
+
+    assert_eq!(state.reward.standard_loot, 0.20);
+    assert_eq!(state.modifiers.isolytic_damage, 0.15);
+    assert_eq!(state.modifiers.hull_hp, 0.25);
+    assert_eq!(state.bridge_attack_bonus, 0.25);
+    assert_eq!(state.bridge_defense_bonus, 0.13);
+}
+
+#[test]
+fn relevant_unknown_modifier_fails_closed() {
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
+    let captain = officer(
+        "captain",
+        "Captain",
+        Some("cap-unknown"),
+        None,
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::StandardLoot,
+        &[CrewMemberEffectInput::new(&captain, OfficerRole::Captain)],
+    )
+    .expect_err("unknown relevant effect fails");
+
+    assert_eq!(
+        error,
+        EffectSupportError::UnsupportedModifier {
+            source_id: "cap-unknown".to_string(),
+            modifier_code: "999999".to_string(),
+        }
+    );
+}
+
+fn officer(
+    id: &str,
+    name: &str,
+    captain_ability_id: Option<&str>,
+    officer_ability_id: Option<&str>,
+    below_deck_ability_id: Option<&str>,
+    attack_bonus: f64,
+    defense_bonus: f64,
+    loot_bonus: f64,
+) -> OwnedOfficer {
+    OwnedOfficer {
+        officer_id: id.to_string(),
+        display_name: name.to_string(),
+        spec: OfficerSpec {
+            id: id.to_string(),
+            display_name: name.to_string(),
+            loca_id: None,
+            rarity: "RARITY_COMMON".to_string(),
+            core_attack: 0.0,
+            core_defense: 0.0,
+            core_health: 0.0,
+            attack_bonus,
+            defense_bonus,
+            loot_bonus,
+            rep_bonus: 0.0,
+            captain_ability_id: captain_ability_id.map(str::to_string),
+            captain_ability_pvp_only: false,
+            captain_ability_non_combat_only: false,
+            officer_ability_id: officer_ability_id.map(str::to_string),
+            officer_ability_pvp_only: false,
+            officer_ability_non_combat_only: false,
+            below_deck_ability_id: below_deck_ability_id.map(str::to_string),
+            below_deck_ability_pvp_only: false,
+            below_deck_ability_non_combat_only: false,
+            portrait_path: None,
+            portrait_art_id: None,
+            portrait_internal_id: None,
+            portrait_asset_name: None,
+            portrait_identifier: None,
+        },
+        level: 1,
+        rank: 1,
+    }
+}
+
+const COMBAT_EFFECT_FIXTURE: &str = r#"{
+  "build_label": "effect-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "cap-loot": [{
+      "source_id": "cap-loot",
+      "source_name": "Captain Loot",
+      "modifier_code": "71001",
+      "modifier_label": "hostile loot",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.20],
+      "show_percentage": true
+    }],
+    "side-iso": [{
+      "source_id": "side-iso",
+      "source_name": "Side Iso",
+      "modifier_code": "707",
+      "modifier_label": "isolytic damage",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.15],
+      "show_percentage": true
+    }],
+    "below-hull": [{
+      "source_id": "below-hull",
+      "source_name": "Below Hull",
+      "modifier_code": "61",
+      "modifier_label": "hull hp",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.25],
+      "show_percentage": true
+    }],
+    "cap-unknown": [{
+      "source_id": "cap-unknown",
+      "source_name": "Unknown",
+      "modifier_code": "999999",
+      "modifier_label": "unknown",
+      "op": "BUFFOPERATION_ADD",
+      "values": [1.0],
+      "show_percentage": true
+    }]
+  }
+}"#;
