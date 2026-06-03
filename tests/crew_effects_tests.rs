@@ -167,6 +167,66 @@ fn missing_ability_effects_fail_closed() {
     );
 }
 
+#[test]
+fn ranked_effect_values_fail_closed_for_invalid_rank_inputs() {
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
+    let mut rank_zero = officer(
+        "bridge",
+        "Rank Zero",
+        None,
+        Some("side-ranked-passive"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+    rank_zero.rank = 0;
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&rank_zero, OfficerRole::Bridge)],
+    )
+    .expect_err("rank zero is outside ranked values");
+
+    assert_eq!(
+        error,
+        EffectSupportError::RankOutsideValues {
+            source_id: "side-ranked-passive".to_string(),
+            rank: 0,
+        }
+    );
+
+    let empty_values = officer(
+        "bridge",
+        "Empty Values",
+        None,
+        Some("side-empty-values"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(
+            &empty_values,
+            OfficerRole::Bridge,
+        )],
+    )
+    .expect_err("empty values are outside ranked values");
+
+    assert_eq!(
+        error,
+        EffectSupportError::RankOutsideValues {
+            source_id: "side-empty-values".to_string(),
+            rank: 1,
+        }
+    );
+}
+
 fn assert_close(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() < 1e-12,
@@ -284,6 +344,15 @@ const COMBAT_EFFECT_FIXTURE: &str = r#"{
       "trigger_code": "999",
       "condition_codes": ["unsupported"],
       "values": [1.0],
+      "show_percentage": true
+    }],
+    "side-empty-values": [{
+      "source_id": "side-empty-values",
+      "source_name": "Empty Values",
+      "modifier_code": "2",
+      "modifier_label": "all damage",
+      "op": "BUFFOPERATION_ADD",
+      "values": [],
       "show_percentage": true
     }]
   }

@@ -160,10 +160,15 @@ fn ranked_effect_value(
     effect: &CombatModifierEffect,
     rank: u32,
 ) -> Result<f64, EffectSupportError> {
-    if effect.values.is_empty() {
-        return Ok(0.0);
-    }
-    let index = usize::try_from(rank.saturating_sub(1)).unwrap_or_default();
+    let Some(index) = rank
+        .checked_sub(1)
+        .and_then(|rank| usize::try_from(rank).ok())
+    else {
+        return Err(EffectSupportError::RankOutsideValues {
+            source_id: effect.source_id.clone(),
+            rank,
+        });
+    };
     effect
         .values
         .get(index)
