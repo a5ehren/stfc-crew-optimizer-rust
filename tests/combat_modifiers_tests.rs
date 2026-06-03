@@ -258,6 +258,13 @@ fn applies_subtractive_and_extended_combat_modifiers() {
         ("isolytic-damage", "707", "BUFFOPERATION_ADD", 0.15),
         ("isolytic-defense", "808", "BUFFOPERATION_ADD", 0.25),
         ("apex-barrier", "67001", "BUFFOPERATION_ADD", 1500.0),
+        (
+            "hyperthermic-stabilizer",
+            "243",
+            "BUFFOPERATION_ADD",
+            1.5,
+        ),
+        ("hyperthermic-decay", "82001", "BUFFOPERATION_ADD", 0.4),
     ]);
     let mut snapshot = RawSnapshot::default();
     snapshot.apply_batch(
@@ -273,7 +280,9 @@ fn applies_subtractive_and_extended_combat_modifiers() {
               {"type":"research","rid":"wave-defense-damage","level":1},
               {"type":"research","rid":"isolytic-damage","level":1},
               {"type":"research","rid":"isolytic-defense","level":1},
-              {"type":"research","rid":"apex-barrier","level":1}
+              {"type":"research","rid":"apex-barrier","level":1},
+              {"type":"research","rid":"hyperthermic-stabilizer","level":1},
+              {"type":"research","rid":"hyperthermic-decay","level":1}
             ]"#,
         )
         .unwrap(),
@@ -294,6 +303,8 @@ fn applies_subtractive_and_extended_combat_modifiers() {
     assert_eq!(result.totals.isolytic_damage, 0.15);
     assert_eq!(result.totals.isolytic_defense, 0.25);
     assert_eq!(result.totals.apex_barrier, 1500.0);
+    assert_eq!(result.totals.hyperthermic_stabilizer, 1.5);
+    assert_eq!(result.totals.hyperthermic_decay, 0.4);
 }
 
 #[test]
@@ -334,7 +345,7 @@ fn ignores_projection_irrelevant_modifier_codes_seen_in_live_static_data() {
         "85", "86", "87", "105", "106", "107", "108", "109", "110", "111", "112", "116", "117",
         "119", "131", "135", "136", "137", "138", "145", "146", "147", "148", "149", "151", "153",
         "154", "170", "171", "172", "173", "174", "175", "176", "177", "178", "206", "207", "209",
-        "210", "211", "212", "213", "222", "224", "226", "228", "242", "243", "245", "251",
+        "210", "211", "212", "213", "222", "224", "226", "228", "242", "245", "251",
         "65003", "67002", "67003", "72004", "73003", "74003", "75003", "76001", "77001", "77002",
         "78002", "78010", "78015", "79002", "79003", "79004", "79006", "80004", "690010",
     ];
@@ -403,6 +414,7 @@ fn catalog_from_effects_with_values(
         components: BTreeMap::new(),
         ship_tier_modifiers: BTreeMap::new(),
         client_ship_stat_lookup: BTreeMap::new(),
+        officer_core_stat_thresholds: BTreeMap::new(),
         modifier_effects,
     }
 }
