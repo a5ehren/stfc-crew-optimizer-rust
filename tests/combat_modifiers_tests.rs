@@ -258,12 +258,7 @@ fn applies_subtractive_and_extended_combat_modifiers() {
         ("isolytic-damage", "707", "BUFFOPERATION_ADD", 0.15),
         ("isolytic-defense", "808", "BUFFOPERATION_ADD", 0.25),
         ("apex-barrier", "67001", "BUFFOPERATION_ADD", 1500.0),
-        (
-            "hyperthermic-stabilizer",
-            "243",
-            "BUFFOPERATION_ADD",
-            1.5,
-        ),
+        ("hyperthermic-stabilizer", "243", "BUFFOPERATION_ADD", 1.5),
         ("hyperthermic-decay", "82001", "BUFFOPERATION_ADD", 0.4),
     ]);
     let mut snapshot = RawSnapshot::default();
@@ -345,9 +340,9 @@ fn ignores_projection_irrelevant_modifier_codes_seen_in_live_static_data() {
         "85", "86", "87", "105", "106", "107", "108", "109", "110", "111", "112", "116", "117",
         "119", "131", "135", "136", "137", "138", "145", "146", "147", "148", "149", "151", "153",
         "154", "170", "171", "172", "173", "174", "175", "176", "177", "178", "206", "207", "209",
-        "210", "211", "212", "213", "222", "224", "226", "228", "242", "245", "251",
-        "65003", "67002", "67003", "72004", "73003", "74003", "75003", "76001", "77001", "77002",
-        "78002", "78010", "78015", "79002", "79003", "79004", "79006", "80004", "690010",
+        "210", "211", "212", "213", "222", "224", "226", "228", "242", "245", "251", "65003",
+        "67002", "67003", "72004", "73003", "74003", "75003", "76001", "77001", "77002", "78002",
+        "78010", "78015", "79002", "79003", "79004", "79006", "80004", "690010",
     ];
     let catalog = catalog_from_effects(ignored_codes.map(|code| {
         (

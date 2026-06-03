@@ -89,6 +89,84 @@ fn relevant_unknown_modifier_fails_closed() {
     );
 }
 
+#[test]
+fn real_catalog_passive_metadata_and_owned_rank_are_supported() {
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
+    let mut bridge = officer(
+        "bridge",
+        "Ranked Bridge",
+        None,
+        Some("side-ranked-passive"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+    bridge.rank = 2;
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect("ranked passive metadata is supported");
+
+    assert_close(state.modifiers.all_damage, 0.25);
+}
+
+#[test]
+fn known_irrelevant_modifier_codes_are_noops_before_validation() {
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
+    let bridge = officer(
+        "bridge",
+        "Utility Bridge",
+        None,
+        Some("side-utility-noop"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect("known irrelevant modifier is a no-op");
+
+    assert_eq!(state.modifiers, Default::default());
+}
+
+#[test]
+fn missing_ability_effects_fail_closed() {
+    let combat_catalog = CombatStaticCatalog::from_json(COMBAT_EFFECT_FIXTURE).expect("combat");
+    let bridge = officer(
+        "bridge",
+        "Missing Bridge",
+        None,
+        Some("side-missing"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect_err("missing ability rows fail closed");
+
+    assert_eq!(
+        error,
+        EffectSupportError::MissingAbilityEffects {
+            ability_id: "side-missing".to_string(),
+        }
+    );
+}
+
 fn assert_close(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() < 1e-12,
@@ -182,6 +260,29 @@ const COMBAT_EFFECT_FIXTURE: &str = r#"{
       "modifier_code": "999999",
       "modifier_label": "unknown",
       "op": "BUFFOPERATION_ADD",
+      "values": [1.0],
+      "show_percentage": true
+    }],
+    "side-ranked-passive": [{
+      "source_id": "side-ranked-passive",
+      "source_name": "Ranked Passive",
+      "modifier_code": "2",
+      "modifier_label": "all damage",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "1",
+      "trigger_code": "24",
+      "values": [0.10, 0.25],
+      "show_percentage": true
+    }],
+    "side-utility-noop": [{
+      "source_id": "side-utility-noop",
+      "source_name": "Utility Noop",
+      "modifier_code": "66",
+      "modifier_label": "utility",
+      "op": "BUFFOPERATION_UNKNOWN",
+      "target_code": "6",
+      "trigger_code": "999",
+      "condition_codes": ["unsupported"],
       "values": [1.0],
       "show_percentage": true
     }]

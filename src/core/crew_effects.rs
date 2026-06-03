@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::core::combat_modifiers::{
@@ -7,7 +8,7 @@ use crate::core::combat_static_catalog::{CombatModifierEffect, CombatStaticCatal
 use crate::core::optimizer::Objective;
 use crate::core::player_profile::OwnedOfficer;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OfficerRole {
     Captain,
     Bridge,
@@ -26,19 +27,19 @@ impl<'a> CrewMemberEffectInput<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct RewardEffectState {
     pub standard_loot: f64,
     pub chest_loot: f64,
     pub faction_reputation: f64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConditionProbabilities {
     pub burning_enemy: f64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct CrewEffectState {
     pub modifiers: ModifierTotals,
     pub reward: RewardEffectState,
@@ -54,13 +55,14 @@ pub enum EffectSupportError {
         source_id: String,
         modifier_code: String,
     },
-    #[error("unsupported operation {operation} from {source_id}")]
-    UnsupportedOperation {
-        source_id: String,
-        operation: String,
-    },
+    #[error("unsupported operation {op} from {source_id}")]
+    UnsupportedOperation { source_id: String, op: String },
     #[error("unsupported condition on effect from {source_id}")]
     UnsupportedCondition { source_id: String },
+    #[error("missing static effects for ability {ability_id}")]
+    MissingAbilityEffects { ability_id: String },
+    #[error("rank {rank} is outside ranked values for {source_id}")]
+    RankOutsideValues { source_id: String, rank: u32 },
 }
 
 pub fn evaluate_crew_effects(
@@ -77,11 +79,13 @@ pub fn evaluate_crew_effects(
             continue;
         };
         let Some(effects) = combat_catalog.modifier_effects.get(ability_id) else {
-            continue;
+            return Err(EffectSupportError::MissingAbilityEffects {
+                ability_id: ability_id.clone(),
+            });
         };
 
         for effect in effects {
-            apply_direct_effect(&mut state, objective, effect)?;
+            apply_direct_effect(&mut state, objective, member.officer.rank, effect)?;
         }
     }
 
@@ -117,30 +121,28 @@ fn role_ability_id(officer: &OwnedOfficer, role: OfficerRole) -> Option<&String>
 fn apply_direct_effect(
     state: &mut CrewEffectState,
     objective: Objective,
+    rank: u32,
     effect: &CombatModifierEffect,
 ) -> Result<(), EffectSupportError> {
-    if !effect.condition_codes.is_empty()
-        || effect.trigger_code.is_some()
-        || effect.target_code.is_some()
-    {
+    if is_supported_noop_modifier(&effect.modifier_code) {
+        return Ok(());
+    }
+
+    if !effect_direct_context_supported(effect) {
         return Err(EffectSupportError::UnsupportedCondition {
             source_id: effect.source_id.clone(),
         });
     }
 
-    let raw_value = effect.values.first().copied().unwrap_or_default();
+    let raw_value = ranked_effect_value(effect, rank)?;
     let value = signed_value_for_operation(&effect.op, raw_value).ok_or_else(|| {
         EffectSupportError::UnsupportedOperation {
             source_id: effect.source_id.clone(),
-            operation: effect.op.clone(),
+            op: effect.op.clone(),
         }
     })?;
 
     if apply_reward_effect(&mut state.reward, objective, &effect.modifier_code, value) {
-        return Ok(());
-    }
-
-    if is_supported_noop_modifier(&effect.modifier_code) {
         return Ok(());
     }
 
@@ -152,6 +154,46 @@ fn apply_direct_effect(
         source_id: effect.source_id.clone(),
         modifier_code: effect.modifier_code.clone(),
     })
+}
+
+fn ranked_effect_value(
+    effect: &CombatModifierEffect,
+    rank: u32,
+) -> Result<f64, EffectSupportError> {
+    if effect.values.is_empty() {
+        return Ok(0.0);
+    }
+    let index = usize::try_from(rank.saturating_sub(1)).unwrap_or_default();
+    effect
+        .values
+        .get(index)
+        .copied()
+        .ok_or_else(|| EffectSupportError::RankOutsideValues {
+            source_id: effect.source_id.clone(),
+            rank,
+        })
+}
+
+fn effect_direct_context_supported(effect: &CombatModifierEffect) -> bool {
+    if !effect.condition_codes.is_empty() {
+        return false;
+    }
+    passive_target_code_applies(effect.target_code.as_deref())
+        && passive_trigger_code_applies(effect.trigger_code.as_deref())
+}
+
+fn passive_target_code_applies(target_code: Option<&str>) -> bool {
+    matches!(
+        target_code.map(str::trim),
+        None | Some("") | Some("1") | Some("3") | Some("4") | Some("5") | Some("11")
+    )
+}
+
+fn passive_trigger_code_applies(trigger_code: Option<&str>) -> bool {
+    matches!(
+        trigger_code.map(str::trim),
+        None | Some("") | Some("24") | Some("25")
+    )
 }
 
 fn apply_reward_effect(
