@@ -6,6 +6,8 @@ pub mod combat_model;
 pub mod combat_modifiers;
 pub mod combat_observations;
 pub mod combat_static_catalog;
+pub mod crew_effects;
+pub mod exact_optimizer;
 pub mod optimizer;
 pub mod player_profile;
 pub mod projection;

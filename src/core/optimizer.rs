@@ -54,6 +54,54 @@ pub struct OptimizationReport {
     pub results: Vec<OptimizationResult>,
     pub warnings: Vec<String>,
     pub missing_inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<OptimizationAudit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExactnessStatus {
+    Exact,
+    ExactWithLooseBounds,
+    UnavailableMissingInputs,
+    UnavailableUnsupportedEffect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchedShipReason {
+    HardCounter,
+    StrongestOverall,
+    TriangleCounter,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchedShipAudit {
+    pub ship_id: String,
+    pub display_name: String,
+    pub reason: SearchedShipReason,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectionCacheAudit {
+    pub hits: usize,
+    pub misses: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OptimizationAudit {
+    pub exactness_status: ExactnessStatus,
+    pub searched_ships: Vec<SearchedShipAudit>,
+    pub eligible_captains: usize,
+    pub eligible_bridge_officers: usize,
+    pub eligible_below_deck_officers: usize,
+    pub bridge_combinations_evaluated: usize,
+    pub below_deck_branches_evaluated: usize,
+    pub below_deck_branches_pruned: usize,
+    pub projection_cache: ProjectionCacheAudit,
+    pub elapsed_ms: u128,
+    pub advisory_threshold_crossed: bool,
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,6 +241,7 @@ fn optimize_inner(
             results: Vec::new(),
             warnings,
             missing_inputs,
+            audit: None,
         };
     };
 
@@ -294,6 +343,7 @@ fn optimize_inner(
         results,
         warnings,
         missing_inputs,
+        audit: None,
     }
 }
 
