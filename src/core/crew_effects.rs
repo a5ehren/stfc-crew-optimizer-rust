@@ -91,7 +91,7 @@ pub fn evaluate_crew_effects(
         }
 
         for effect in effects {
-            if apply_condition_source(&mut state, effect)? {
+            if apply_condition_source(&mut state, member.officer.rank, effect)? {
                 continue;
             }
             deferred.push((member.officer.rank, effect));
@@ -133,6 +133,7 @@ fn role_ability_id(officer: &OwnedOfficer, role: OfficerRole) -> Option<&String>
 
 fn apply_condition_source(
     state: &mut CrewEffectState,
+    rank: u32,
     effect: &CombatModifierEffect,
 ) -> Result<bool, EffectSupportError> {
     let Some(condition) = effect
@@ -142,6 +143,7 @@ fn apply_condition_source(
     else {
         return Ok(false);
     };
+    validate_condition_source_effect(effect, rank)?;
     let chance = effect
         .attributes
         .get("chance")
@@ -159,6 +161,24 @@ fn apply_condition_source(
             source_id: effect.source_id.clone(),
         }),
     }
+}
+
+fn validate_condition_source_effect(
+    effect: &CombatModifierEffect,
+    rank: u32,
+) -> Result<(), EffectSupportError> {
+    if !effect_direct_context_supported(effect) {
+        return Err(EffectSupportError::UnsupportedCondition {
+            source_id: effect.source_id.clone(),
+        });
+    }
+    let raw_value = ranked_effect_value(effect, rank)?;
+    signed_value_for_operation(&effect.op, raw_value)
+        .map(|_| ())
+        .ok_or_else(|| EffectSupportError::UnsupportedOperation {
+            source_id: effect.source_id.clone(),
+            op: effect.op.clone(),
+        })
 }
 
 fn required_condition_probability(

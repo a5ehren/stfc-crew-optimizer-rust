@@ -294,6 +294,177 @@ fn burning_probability_enables_conditional_bridge_damage_bonus() {
     assert!((state.modifiers.all_damage - 0.425).abs() < 0.000001);
 }
 
+#[test]
+fn condition_sources_preserve_fail_closed_validation() {
+    let combat_catalog = CombatStaticCatalog::from_json(BURNING_EFFECT_FIXTURE).expect("combat");
+    let mut rank_zero = officer(
+        "below",
+        "Rank Zero Burning",
+        None,
+        None,
+        Some("below-burning"),
+        0.0,
+        0.0,
+        0.0,
+    );
+    rank_zero.rank = 0;
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(
+            &rank_zero,
+            OfficerRole::BelowDeck,
+        )],
+    )
+    .expect_err("condition source rank zero fails closed");
+
+    assert_eq!(
+        error,
+        EffectSupportError::RankOutsideValues {
+            source_id: "below-burning".to_string(),
+            rank: 0,
+        }
+    );
+
+    let bad_context = officer(
+        "below",
+        "Bad Context Burning",
+        None,
+        None,
+        Some("below-burning-bad-context"),
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(
+            &bad_context,
+            OfficerRole::BelowDeck,
+        )],
+    )
+    .expect_err("condition source context fails closed");
+
+    assert_eq!(
+        error,
+        EffectSupportError::UnsupportedCondition {
+            source_id: "below-burning-bad-context".to_string(),
+        }
+    );
+
+    let bad_op = officer(
+        "below",
+        "Bad Op Burning",
+        None,
+        None,
+        Some("below-burning-bad-op"),
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let error = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bad_op, OfficerRole::BelowDeck)],
+    )
+    .expect_err("condition source op fails closed");
+
+    assert_eq!(
+        error,
+        EffectSupportError::UnsupportedOperation {
+            source_id: "below-burning-bad-op".to_string(),
+            op: "BUFFOPERATION_UNKNOWN".to_string(),
+        }
+    );
+}
+
+#[test]
+fn condition_source_probabilities_default_clamp_and_combine() {
+    let combat_catalog = CombatStaticCatalog::from_json(BURNING_EFFECT_FIXTURE).expect("combat");
+    let default_chance = officer(
+        "below",
+        "Default Chance Burning",
+        None,
+        None,
+        Some("below-burning-default-chance"),
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(
+            &default_chance,
+            OfficerRole::BelowDeck,
+        )],
+    )
+    .expect("default chance is supported");
+
+    assert_eq!(state.conditions.burning_enemy, 1.0);
+
+    let high_chance = officer(
+        "below",
+        "High Chance Burning",
+        None,
+        None,
+        Some("below-burning-high-chance"),
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(
+            &high_chance,
+            OfficerRole::BelowDeck,
+        )],
+    )
+    .expect("clamped chance is supported");
+
+    assert_eq!(state.conditions.burning_enemy, 1.0);
+
+    let first = officer(
+        "below-a",
+        "Half Burning",
+        None,
+        None,
+        Some("below-burning-half"),
+        0.0,
+        0.0,
+        0.0,
+    );
+    let second = officer(
+        "below-b",
+        "Forty Burning",
+        None,
+        None,
+        Some("below-burning-forty"),
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[
+            CrewMemberEffectInput::new(&first, OfficerRole::BelowDeck),
+            CrewMemberEffectInput::new(&second, OfficerRole::BelowDeck),
+        ],
+    )
+    .expect("independent condition probabilities combine");
+
+    assert!((state.conditions.burning_enemy - 0.7).abs() < 0.000001);
+}
+
 fn assert_close(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() < 1e-12,
@@ -444,6 +615,84 @@ const BURNING_EFFECT_FIXTURE: &str = r#"{
       "attributes": {
         "condition": "burning_enemy",
         "chance": 0.85
+      },
+      "show_percentage": true
+    }],
+    "below-burning-bad-context": [{
+      "source_id": "below-burning-bad-context",
+      "source_name": "Bad Context Burning",
+      "modifier_code": "0",
+      "modifier_label": "apply burning",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "6",
+      "values": [0.0],
+      "attributes": {
+        "condition": "burning_enemy",
+        "chance": 0.85
+      },
+      "show_percentage": true
+    }],
+    "below-burning-bad-op": [{
+      "source_id": "below-burning-bad-op",
+      "source_name": "Bad Op Burning",
+      "modifier_code": "0",
+      "modifier_label": "apply burning",
+      "op": "BUFFOPERATION_UNKNOWN",
+      "values": [0.0],
+      "attributes": {
+        "condition": "burning_enemy",
+        "chance": 0.85
+      },
+      "show_percentage": true
+    }],
+    "below-burning-default-chance": [{
+      "source_id": "below-burning-default-chance",
+      "source_name": "Default Chance Burning",
+      "modifier_code": "0",
+      "modifier_label": "apply burning",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.0],
+      "attributes": {
+        "condition": "burning_enemy"
+      },
+      "show_percentage": true
+    }],
+    "below-burning-high-chance": [{
+      "source_id": "below-burning-high-chance",
+      "source_name": "High Chance Burning",
+      "modifier_code": "0",
+      "modifier_label": "apply burning",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.0],
+      "attributes": {
+        "condition": "burning_enemy",
+        "chance": 2.0
+      },
+      "show_percentage": true
+    }],
+    "below-burning-half": [{
+      "source_id": "below-burning-half",
+      "source_name": "Half Burning",
+      "modifier_code": "0",
+      "modifier_label": "apply burning",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.0],
+      "attributes": {
+        "condition": "burning_enemy",
+        "chance": 0.5
+      },
+      "show_percentage": true
+    }],
+    "below-burning-forty": [{
+      "source_id": "below-burning-forty",
+      "source_name": "Forty Burning",
+      "modifier_code": "0",
+      "modifier_label": "apply burning",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.0],
+      "attributes": {
+        "condition": "burning_enemy",
+        "chance": 0.4
       },
       "show_percentage": true
     }],
