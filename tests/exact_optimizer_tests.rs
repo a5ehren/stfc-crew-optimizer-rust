@@ -207,6 +207,89 @@ fn exact_search_returns_one_exact_winner_for_policy_selected_ship() {
     assert!(audit.below_deck_branches_evaluated > 0);
 }
 
+#[test]
+fn exact_search_scores_all_below_deck_combinations_with_projection() {
+    let mut fixture =
+        serde_json::from_str::<serde_json::Value>(EXACT_SEARCH_FIXTURE).expect("static fixture");
+    fixture["officers"] = json!([
+        {"id":"cap","display_name":"Captain","captain_ability_id":"cap-hostile"},
+        {"id":"side-a","display_name":"Side A","officer_ability_id":"side-hostile"},
+        {"id":"side-b","display_name":"Side B","officer_ability_id":"side-hostile"},
+        {"id":"below-damage-a","display_name":"Below Damage A","below_deck_ability_id":"below-damage-a"},
+        {"id":"below-damage-b","display_name":"Below Damage B","below_deck_ability_id":"below-damage-b"},
+        {"id":"below-shots","display_name":"Below Shots","below_deck_ability_id":"below-shots"}
+    ]);
+    let static_json = serde_json::to_string(&fixture).expect("static fixture serializes");
+    let catalog = StaticCatalog::from_json(&static_json).expect("static catalog");
+
+    let mut combat_fixture = serde_json::from_str::<serde_json::Value>(EXACT_SEARCH_COMBAT_FIXTURE)
+        .expect("combat fixture");
+    combat_fixture["modifier_effects"] = json!({
+        "below-damage-a": [{"source_id":"below-damage-a","source_name":"Damage A","modifier_code":"2","modifier_label":"damage","op":"BUFFOPERATION_ADD","values":[0.25],"show_percentage":true}],
+        "below-damage-b": [{"source_id":"below-damage-b","source_name":"Damage B","modifier_code":"2","modifier_label":"damage","op":"BUFFOPERATION_ADD","values":[0.25],"show_percentage":true}],
+        "below-shots": [{"source_id":"below-shots","source_name":"Shots","modifier_code":"3","modifier_label":"shots","op":"BUFFOPERATION_ADD","values":[20.0],"show_percentage":false}],
+        "cap-hostile": [{"source_id":"cap-hostile","source_name":"Captain Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+        "side-hostile": [{"source_id":"side-hostile","source_name":"Side Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}]
+    });
+    let combat_json = serde_json::to_string(&combat_fixture).expect("combat fixture serializes");
+    let combat_catalog = CombatStaticCatalog::from_json(&combat_json).expect("combat catalog");
+
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "player-real-ship".to_string(),
+            json!({
+                "type": "ship",
+                "psid": "player-real-ship",
+                "hull_id": "player-hull",
+                "tier": 1,
+                "level": 1,
+                "components": ["player-armor", "player-shield", "player-engine", "player-weapon"]
+            }),
+        );
+    for oid in [
+        "cap",
+        "side-a",
+        "side-b",
+        "below-damage-a",
+        "below-damage-b",
+        "below-shots",
+    ] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                oid.to_string(),
+                json!({"type":"officer","oid":oid,"rank":1,"level":1}),
+            );
+    }
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+    let projection_sources = build_projection_sources(&snapshot, &combat_catalog);
+
+    let report = optimize_exact_with_combat(
+        &catalog,
+        &combat_catalog,
+        &projection_sources,
+        ModifierTotals::default(),
+        &profile,
+        OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
+    );
+
+    assert!(report.missing_inputs.is_empty());
+    let result = report.results.first().expect("top result");
+    let below_deck_ids = result
+        .crew
+        .below_deck
+        .iter()
+        .map(|officer| officer.officer_id.as_str())
+        .collect::<Vec<_>>();
+    assert!(below_deck_ids.contains(&"below-shots"));
+}
+
 fn ship_policy_snapshot(include_counter: bool) -> RawSnapshot {
     let mut snapshot = RawSnapshot::default();
     let mut ships = vec![

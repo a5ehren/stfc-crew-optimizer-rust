@@ -167,6 +167,7 @@ pub fn optimize_exact_with_combat(
             continue;
         };
         match search_ship_crews(
+            catalog,
             combat_catalog,
             request.objective,
             &target,
@@ -264,6 +265,7 @@ fn target_combat_ship(
 }
 
 fn search_ship_crews(
+    catalog: &StaticCatalog,
     combat_catalog: &CombatStaticCatalog,
     objective: Objective,
     target: &TargetSpec,
@@ -290,43 +292,59 @@ fn search_ship_crews(
                 }
 
                 audit.bridge_combinations_evaluated += 1;
-                let below_deck = solve_exact_below_deck(BelowDeckSearchInput {
-                    combat_catalog,
-                    objective,
-                    ship,
-                    captain,
-                    first_bridge: first,
-                    second_bridge: second,
-                    below_deck_pool: &pools.below_deck,
-                    slots: EXACT_BELOW_DECK_SLOTS,
-                })?;
-                audit.below_deck_branches_evaluated += below_deck.branches_evaluated;
-                audit.below_deck_branches_pruned += below_deck.branches_pruned;
+                let bridge_ids = BTreeSet::from([
+                    captain.officer_id.as_str(),
+                    first.officer_id.as_str(),
+                    second.officer_id.as_str(),
+                ]);
+                let mut candidates = pools
+                    .below_deck
+                    .iter()
+                    .filter(|officer| !bridge_ids.contains(officer.officer_id.as_str()))
+                    .collect::<Vec<_>>();
+                candidates.sort_by(|left, right| officer_identity_order(left, right));
 
-                let Some(result) = score_full_candidate(
-                    combat_catalog,
-                    objective,
-                    target,
-                    target_ship,
-                    player_profile,
-                    base_modifiers,
-                    battle_class,
-                    ship,
-                    captain,
-                    first,
-                    second,
-                    below_deck.officers,
-                )?
-                else {
-                    continue;
-                };
+                let slots = EXACT_BELOW_DECK_SLOTS.min(candidates.len());
+                enumerate_projected_below_deck_combinations(
+                    &candidates,
+                    slots,
+                    0,
+                    &mut Vec::new(),
+                    &mut |selected| {
+                        audit.below_deck_branches_evaluated += 1;
+                        let below_deck = selected
+                            .iter()
+                            .map(|officer| (*officer).clone())
+                            .collect::<Vec<_>>();
 
-                if best
-                    .as_ref()
-                    .is_none_or(|best| result_order(&result, best).is_lt())
-                {
-                    best = Some(result);
-                }
+                        let Some(result) = score_full_candidate(
+                            catalog,
+                            combat_catalog,
+                            objective,
+                            target,
+                            target_ship,
+                            player_profile,
+                            base_modifiers,
+                            battle_class,
+                            ship,
+                            captain,
+                            first,
+                            second,
+                            below_deck,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+
+                        if best
+                            .as_ref()
+                            .is_none_or(|best| result_order(&result, best).is_lt())
+                        {
+                            best = Some(result);
+                        }
+                        Ok(())
+                    },
+                )?;
             }
         }
     }
@@ -334,7 +352,36 @@ fn search_ship_crews(
     Ok(best)
 }
 
+fn enumerate_projected_below_deck_combinations<'a>(
+    candidates: &[&'a OwnedOfficer],
+    slots: usize,
+    start: usize,
+    selected: &mut Vec<&'a OwnedOfficer>,
+    evaluate: &mut impl FnMut(&[&'a OwnedOfficer]) -> Result<(), EffectSupportError>,
+) -> Result<(), EffectSupportError> {
+    if selected.len() == slots {
+        return evaluate(selected);
+    }
+
+    let remaining_slots = slots - selected.len();
+    let last_start = candidates.len().saturating_sub(remaining_slots);
+    for index in start..=last_start {
+        selected.push(candidates[index]);
+        enumerate_projected_below_deck_combinations(
+            candidates,
+            slots,
+            index + 1,
+            selected,
+            evaluate,
+        )?;
+        selected.pop();
+    }
+
+    Ok(())
+}
+
 fn score_full_candidate(
+    catalog: &StaticCatalog,
     combat_catalog: &CombatStaticCatalog,
     objective: Objective,
     target: &TargetSpec,
@@ -352,6 +399,15 @@ fn score_full_candidate(
     let effects = evaluate_crew_effects(combat_catalog, objective, &members)?;
     let mut crew_modifiers = base_modifiers;
     add_modifier_totals(&mut crew_modifiers, effects.modifiers);
+    add_core_stat_threshold_modifiers(
+        catalog,
+        ship,
+        &mut crew_modifiers,
+        captain,
+        first_bridge,
+        second_bridge,
+        &below_deck,
+    );
     let Some(mut projection) = combat_projection_for_exact_candidate(
         target_ship,
         player_profile,
@@ -383,6 +439,107 @@ fn score_full_candidate(
         ],
         confidence: "exact".to_string(),
     }))
+}
+
+fn add_core_stat_threshold_modifiers(
+    catalog: &StaticCatalog,
+    ship: &OwnedShip,
+    modifiers: &mut ModifierTotals,
+    captain: &OwnedOfficer,
+    first_bridge: &OwnedOfficer,
+    second_bridge: &OwnedOfficer,
+    below_deck: &[OwnedOfficer],
+) {
+    let core_stats = crew_core_stats(catalog, captain, first_bridge, second_bridge, below_deck);
+    if ship_has_core_stat_modifier(ship, "1") {
+        modifiers.all_piercing += core_stat_threshold_bonus(catalog, "1", core_stats.attack);
+    }
+    if ship_has_core_stat_modifier(ship, "2") {
+        modifiers.all_defense += core_stat_threshold_bonus(catalog, "2", core_stats.defense);
+    }
+    if ship_has_core_stat_modifier(ship, "3") {
+        let health_bonus = core_stat_threshold_bonus(catalog, "3", core_stats.health);
+        modifiers.hull_hp += health_bonus;
+        modifiers.shield_hp += health_bonus;
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct CoreStats {
+    attack: f64,
+    defense: f64,
+    health: f64,
+}
+
+fn crew_core_stats(
+    catalog: &StaticCatalog,
+    captain: &OwnedOfficer,
+    first_bridge: &OwnedOfficer,
+    second_bridge: &OwnedOfficer,
+    below_deck: &[OwnedOfficer],
+) -> CoreStats {
+    let mut stats = CoreStats::default();
+    for officer in [captain, first_bridge, second_bridge]
+        .into_iter()
+        .chain(below_deck.iter())
+    {
+        let multiplier = officer_core_multiplier(catalog, officer);
+        stats.attack += officer.spec.core_attack * multiplier;
+        stats.defense += officer.spec.core_defense * multiplier;
+        stats.health += officer.spec.core_health * multiplier;
+    }
+    stats
+}
+
+fn officer_core_multiplier(catalog: &StaticCatalog, officer: &OwnedOfficer) -> f64 {
+    let level = officer.level.max(1);
+    let Some((_, multipliers)) = catalog
+        .officer_core_stat_multipliers
+        .range(..=level)
+        .next_back()
+    else {
+        return 1.0;
+    };
+    let rarity_key = officer_rarity_key(&officer.spec.rarity);
+    multipliers.get(rarity_key).copied().unwrap_or(1.0)
+}
+
+fn officer_rarity_key(rarity: &str) -> &'static str {
+    match rarity {
+        "1" | "RARITY_COMMON" | "COMMON" => "1",
+        "2" | "RARITY_UNCOMMON" | "UNCOMMON" => "2",
+        "3" | "RARITY_RARE" | "RARE" => "3",
+        "4" | "RARITY_EPIC" | "EPIC" => "4",
+        "5" | "RARITY_LEGENDARY" | "LEGENDARY" => "5",
+        _ => "1",
+    }
+}
+
+fn core_stat_threshold_bonus(catalog: &StaticCatalog, stat_key: &str, total: f64) -> f64 {
+    catalog
+        .officer_core_stat_thresholds
+        .get(stat_key)
+        .into_iter()
+        .flatten()
+        .filter(|threshold| total >= threshold.threshold)
+        .map(|threshold| threshold.bonus)
+        .fold(0.0, f64::max)
+}
+
+fn ship_has_core_stat_modifier(ship: &OwnedShip, stat_key: &str) -> bool {
+    ship.spec
+        .core_stat_modifiers
+        .iter()
+        .any(|modifier| core_stat_key(&modifier.stat) == Some(stat_key))
+}
+
+fn core_stat_key(value: &str) -> Option<&'static str> {
+    match value {
+        "1" | "OFFICERCORESTATTYPE_ATTACK" | "ATTACK" => Some("1"),
+        "2" | "OFFICERCORESTATTYPE_DEFENSE" | "DEFENSE" => Some("2"),
+        "3" | "OFFICERCORESTATTYPE_HEALTH" | "HEALTH" => Some("3"),
+        _ => None,
+    }
 }
 
 fn crew_effect_members<'a>(

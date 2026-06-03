@@ -329,7 +329,7 @@ fn combat_optimizer_selects_below_deck_officers_for_core_stat_projection() {
         .below_deck
         .iter()
         .all(|officer| !bridge_ids.contains(officer.officer_id.as_str())));
-    assert_eq!(result.projection.hull_capacity, 1000.0);
+    assert_eq!(result.projection.hull_capacity, 2000.0);
 }
 
 #[test]
