@@ -1,8 +1,10 @@
 use serde_json::json;
-use stfc_crew_optimizer_rust::core::exact_optimizer::select_exact_ship_candidates;
+use stfc_crew_optimizer_rust::core::exact_optimizer::{
+    bridge_combination_count, exact_role_pools, select_exact_ship_candidates,
+};
 use stfc_crew_optimizer_rust::core::optimizer::SearchedShipReason;
 use stfc_crew_optimizer_rust::core::optimizer::{
-    ExactnessStatus, OptimizationAudit, ProjectionCacheAudit,
+    ExactnessStatus, Objective, OptimizationAudit, ProjectionCacheAudit,
 };
 use stfc_crew_optimizer_rust::core::player_profile::PlayerProfile;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
@@ -61,6 +63,52 @@ fn ship_policy_uses_strongest_overall_and_triangle_counter_without_owned_hard_co
     assert_eq!(ships[1].reason, SearchedShipReason::TriangleCounter);
 }
 
+#[test]
+fn exact_role_pools_do_not_cap_large_owned_rosters() {
+    let catalog = StaticCatalog::from_json(&large_role_fixture(30)).expect("catalog parses");
+    let profile = PlayerProfile::from_snapshot(&large_role_snapshot(30), &catalog);
+
+    let pools = exact_role_pools(&profile.owned_officers, Objective::StandardLoot);
+
+    assert_eq!(pools.captains.len(), 30);
+    assert_eq!(pools.bridge.len(), 30);
+    assert_eq!(pools.below_deck.len(), 30);
+    assert_eq!(bridge_combination_count(&pools), 30 * 29 * 28 / 2);
+}
+
+#[test]
+fn exact_role_pools_filter_pvp_and_noncombat_role_skills() {
+    let catalog = StaticCatalog::from_json(ROLE_FILTER_FIXTURE).expect("catalog parses");
+    let profile = PlayerProfile::from_snapshot(&role_filter_snapshot(), &catalog);
+
+    let pools = exact_role_pools(&profile.owned_officers, Objective::StandardLoot);
+
+    assert_eq!(
+        pools
+            .captains
+            .iter()
+            .map(|officer| officer.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Hostile Captain"]
+    );
+    assert_eq!(
+        pools
+            .bridge
+            .iter()
+            .map(|officer| officer.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Hostile Captain", "Hostile Side"]
+    );
+    assert_eq!(
+        pools
+            .below_deck
+            .iter()
+            .map(|officer| officer.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Hostile Below"]
+    );
+}
+
 fn ship_policy_snapshot(include_counter: bool) -> RawSnapshot {
     let mut snapshot = RawSnapshot::default();
     let mut ships = vec![
@@ -88,6 +136,87 @@ fn ship_policy_snapshot(include_counter: bool) -> RawSnapshot {
     }
     snapshot
 }
+
+fn large_role_fixture(count: usize) -> String {
+    let officers = (0..count)
+        .map(|index| {
+            format!(
+                r#"{{
+                  "id":"{index}",
+                  "display_name":"Officer {index:02}",
+                  "captain_ability_id":"cap-{index}",
+                  "officer_ability_id":"side-{index}",
+                  "below_deck_ability_id":"below-{index}"
+                }}"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{
+          "build_label":"large-role-fixture",
+          "research":{{}},
+          "modules":{{}},
+          "forbidden_tech":{{}},
+          "buffs_by_id":{{}},
+          "targets":[],
+          "ships":[],
+          "officers":[{officers}]
+        }}"#
+    )
+}
+
+fn large_role_snapshot(count: usize) -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    for index in 0..count {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                index.to_string(),
+                json!({
+                    "type":"officer",
+                    "oid": index.to_string(),
+                    "rank": 1,
+                    "level": 1
+                }),
+            );
+    }
+    snapshot
+}
+
+fn role_filter_snapshot() -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    for id in ["cap", "pvp", "cargo", "side", "below"] {
+        snapshot
+            .by_type
+            .entry("officer".to_string())
+            .or_default()
+            .insert(
+                id.to_string(),
+                json!({"type":"officer","oid":id,"rank":1,"level":1}),
+            );
+    }
+    snapshot
+}
+
+const ROLE_FILTER_FIXTURE: &str = r#"{
+  "build_label":"role-filter-fixture",
+  "research": {},
+  "modules": {},
+  "forbidden_tech": {},
+  "buffs_by_id": {},
+  "targets": [],
+  "ships": [],
+  "officers": [
+    {"id":"cap","display_name":"Hostile Captain","captain_ability_id":"cap-hostile","officer_ability_id":"side-cap"},
+    {"id":"pvp","display_name":"PvP Captain","captain_ability_id":"cap-pvp","captain_ability_pvp_only":true,"officer_ability_id":"side-pvp","officer_ability_pvp_only":true},
+    {"id":"cargo","display_name":"Cargo Specialist","captain_ability_id":"cap-cargo","captain_ability_non_combat_only":true,"officer_ability_id":"side-cargo","officer_ability_non_combat_only":true,"below_deck_ability_id":"below-cargo","below_deck_ability_non_combat_only":true},
+    {"id":"side","display_name":"Hostile Side","officer_ability_id":"side-hostile"},
+    {"id":"below","display_name":"Hostile Below","below_deck_ability_id":"below-hostile"}
+  ]
+}"#;
 
 const SHIP_POLICY_FIXTURE: &str = r#"{
   "build_label": "ship-policy-fixture",
