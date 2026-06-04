@@ -916,10 +916,9 @@ fn python_707_isolytic_damage_multiplier(row: &CombatObservation) -> Option<f64>
         .as_deref()
         .filter(|source| !source.is_empty())
         .unwrap_or(&model.source);
-    if source.starts_with("resolved_static_707_bonus") {
-        Some(model.damage_multiplier)
-    } else if source == "captured_final_fleet_707_plus_resolved_cascade"
-        && defender_has_agg_hyperthermic_marker(&row.defender)
+    if source.starts_with("resolved_static_707_bonus")
+        || source == "captured_final_fleet_707_plus_resolved_cascade"
+            && defender_has_agg_hyperthermic_marker(&row.defender)
     {
         Some(model.damage_multiplier)
     } else {

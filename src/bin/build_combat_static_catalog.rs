@@ -332,11 +332,9 @@ fn collect_officer_core_stat_thresholds(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|threshold| {
-                    Some(CompactCoreStatThreshold {
-                        threshold: number_field(threshold, &["statTotal"]),
-                        bonus: number_field(threshold, &["statBonus"]),
-                    })
+                .map(|threshold| CompactCoreStatThreshold {
+                    threshold: number_field(threshold, &["statTotal"]),
+                    bonus: number_field(threshold, &["statBonus"]),
                 })
                 .collect::<Vec<_>>()
         };

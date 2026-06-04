@@ -264,7 +264,16 @@ fn ranked_effect_value(
 }
 
 fn effect_direct_context_supported(effect: &CombatModifierEffect) -> bool {
-    if !effect.condition_codes.is_empty() {
+    // Check condition_codes - only allow empty, "0", or "17" (faction check)
+    let unsupported_conditions: Vec<_> = effect
+        .condition_codes
+        .iter()
+        .filter(|code| {
+            let trimmed = code.trim();
+            !(trimmed.is_empty() || trimmed == "0" || trimmed == "17")
+        })
+        .collect();
+    if !unsupported_conditions.is_empty() {
         return false;
     }
     passive_target_code_applies(effect.target_code.as_deref())

@@ -6,3 +6,6 @@ await-holding-invalid-types = [
   "dioxus_signals::WriteLock",
   { path = "dioxus_signals::WriteLock", reason = "Write should not be held over an await point. This will cause any reads or writes to fail while the await is pending since the write borrow is still active." },
 ]
+
+# Increase threshold for too_many_arguments since these are complex domain functions
+too-many-arguments-threshold = 15

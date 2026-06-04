@@ -163,7 +163,7 @@ enum ProjectionSource {
 enum ShipProjectionEstimate {
     Placeholder,
     Combat {
-        player_profile: PlayerShipProfile,
+        player_profile: Box<PlayerShipProfile>,
         baseline_projection: CombatProjection,
     },
 }
@@ -358,9 +358,7 @@ fn combat_ship_estimates(
     Vec<ShipProjectionEstimate>,
     Option<PreparedCombatContext>,
 )> {
-    let Some(target_hull_id) = target.id.strip_prefix("target-hull-") else {
-        return None;
-    };
+    let target_hull_id = target.id.strip_prefix("target-hull-")?;
     if target_hull_id.trim().is_empty() {
         return None;
     }
@@ -409,7 +407,7 @@ fn combat_ship_estimates(
                 baseline_projection.reward_per_kill = baseline_reward_per_kill;
                 projected_ships.push(ship.clone());
                 estimates.push(ShipProjectionEstimate::Combat {
-                    player_profile: (**player_profile).clone(),
+                    player_profile: Box::new((**player_profile).clone()),
                     baseline_projection,
                 });
             }

@@ -600,8 +600,7 @@ fn snapshot_without_counter_ship() -> RawSnapshot {
 }
 
 fn snapshot_with_nx01_and_embedded_officers(catalog: &StaticCatalog) -> RawSnapshot {
-    let mut snapshot = RawSnapshot::default();
-    snapshot.version = 1;
+    let mut snapshot = RawSnapshot { version: 1, ..Default::default() };
     snapshot.by_type.insert(
         "ship".to_string(),
         [

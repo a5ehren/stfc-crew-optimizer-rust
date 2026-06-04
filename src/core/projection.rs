@@ -413,15 +413,15 @@ fn prepare_weapons<'a>(
                 } else {
                     1.0
                 };
-                let formula_raw_damage = weapon_raw_damage_from_stats_with_crit_multiplier(
+                
+                weapon_raw_damage_from_stats_with_crit_multiplier(
                     weapon.minimum_damage,
                     weapon.maximum_damage,
                     weapon.shots,
                     crit_multiplier,
                     damage_multiplier,
                     attacker_modifiers.shot_count,
-                )?;
-                formula_raw_damage
+                )?
             } else {
                 weapon_expected_raw_damage_from_stats(
                     weapon.minimum_damage,
@@ -439,7 +439,7 @@ fn prepare_weapons<'a>(
             let mitigated_damage =
                 checked_round_to_i64((raw_damage as f64) * (1.0 - mitigation), "mitigated_damage")?;
             let isolytic_damage_multiplier =
-                isolytic_damage_multiplier_override.unwrap_or_else(|| {
+                isolytic_damage_multiplier_override.unwrap_or({
                     isolytic_damage_modifier
                         + (1.0 + isolytic_damage_modifier) * isolytic_cascade_bonus
                 });
