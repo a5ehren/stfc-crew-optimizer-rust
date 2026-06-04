@@ -85,6 +85,7 @@ fn sync_dashboard_is_collapsible_above_horizontal_optimizer_panes() {
     assert!(dashboard.contains("class: \"target-portrait\""));
     assert!(dashboard.contains("class: \"officer-portrait\""));
     assert!(dashboard.contains("src: \"{path}\""));
+    assert!(dashboard.contains("exact crew search"));
     assert!(dashboard.contains("const LCARS_LOWER_DECKS_CSS: Asset"));
     assert!(dashboard.contains("href: LCARS_LOWER_DECKS_CSS"));
     assert!(dashboard.contains("class: \"dashboard-shell lcars-screen\""));

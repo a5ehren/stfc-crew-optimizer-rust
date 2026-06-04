@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
-use stfc_crew_optimizer_rust::core::optimizer::{Objective, OptimizationRequest};
+use stfc_crew_optimizer_rust::core::optimizer::{ExactnessStatus, Objective, OptimizationRequest};
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::snapshot_store::{save_snapshot, SnapshotStoreError};
 use stfc_crew_optimizer_rust::core::static_catalog::{StaticCatalog, TargetSpec};
@@ -161,12 +161,14 @@ fn searches_targets_and_optimizes_against_latest_snapshot() {
 
     let matches = app.search_targets("trader");
     let report = app.optimize_target(OptimizationRequest::new(
-        "hostile-trader-39",
+        "target-hull-104050527",
         Objective::StandardLoot,
     ));
 
     assert_eq!(matches[0].display_name, "Orion Trader 39");
-    assert_eq!(report.results.len(), 3);
+    let audit = report.audit.as_ref().expect("exact optimization audit");
+    assert_eq!(audit.exactness_status, ExactnessStatus::Exact);
+    assert_eq!(report.results.len(), 1);
     assert!(report.missing_inputs.is_empty());
 }
 
@@ -269,7 +271,14 @@ fn optimizer_snapshot() -> RawSnapshot {
         .or_default()
         .insert(
             "ship-1".to_string(),
-            json!({"type":"ship","psid":"ship-1","hull":"ship-botany-bay","level":35,"tier":7}),
+            json!({
+                "type":"ship",
+                "psid":"ship-1",
+                "hull_id":"2529591723",
+                "level":35,
+                "tier":7,
+                "components":["1770662492", "939992577", "3352331515", "754701368"]
+            }),
         );
     for oid in ["101", "102", "103", "104"] {
         snapshot
@@ -285,13 +294,13 @@ fn optimizer_catalog() -> StaticCatalog {
     let mut catalog = empty_catalog();
     catalog.game_data_version = "test-game-data".to_string();
     catalog.targets = vec![TargetSpec {
-        id: "hostile-trader-39".to_string(),
+        id: "target-hull-104050527".to_string(),
         display_name: "Orion Trader 39".to_string(),
         loca_id: None,
         family_id: "orion-trader".to_string(),
         family_name: "Orion Trader".to_string(),
         target_class: "hostile".to_string(),
-        level: 39,
+        level: 1,
         faction: "orion".to_string(),
         hull_type: "explorer".to_string(),
         faction_filter_id: String::new(),
@@ -315,11 +324,12 @@ fn optimizer_catalog() -> StaticCatalog {
         {
             "id": "ship-botany-bay",
             "display_name": "Botany Bay",
+            "sync_hull_ids": ["2529591723"],
             "hull_type": "survey",
             "attack": 850.0,
             "defense": 640.0,
             "hull": 5200.0,
-            "specialty_target_ids": ["hostile-trader-39"]
+            "specialty_target_ids": ["target-hull-104050527"]
         }
     ]))
     .unwrap();

@@ -902,7 +902,6 @@ fn OptimizerResults(
         .target
         .as_ref()
         .and_then(|target| target.portrait_path.as_deref().map(portrait_src));
-    let has_warnings = !report.warnings.is_empty() || !report.missing_inputs.is_empty();
     let selected_target = translator.text(TextKey::SelectedTarget).to_string();
     let no_results = translator.text(TextKey::NoViableCrewSets).to_string();
     let warnings = report
@@ -915,6 +914,26 @@ fn OptimizerResults(
         .iter()
         .map(|missing| translator.diagnostic(missing))
         .collect::<Vec<_>>();
+    let mut audit_notes = Vec::new();
+    if let Some(audit) = report.audit.as_ref() {
+        audit_notes.push(format!(
+            "exact crew search: {:?}, elapsed {}ms, bridge crews {}, below-deck branches {}",
+            audit.exactness_status,
+            audit.elapsed_ms,
+            audit.bridge_combinations_evaluated,
+            audit.below_deck_branches_evaluated
+        ));
+        if audit.advisory_threshold_crossed {
+            audit_notes.push("exact crew search exceeded 15s target".to_string());
+        }
+        for note in &audit.notes {
+            if !audit_notes.contains(note) {
+                audit_notes.push(note.clone());
+            }
+        }
+    }
+    let has_warnings =
+        !report.warnings.is_empty() || !report.missing_inputs.is_empty() || !audit_notes.is_empty();
 
     rsx! {
         div { class: "optimizer-results",
@@ -941,6 +960,9 @@ fn OptimizerResults(
                     }
                     for missing in missing_inputs.iter() {
                         p { "{missing}" }
+                    }
+                    for note in audit_notes.iter() {
+                        p { "{note}" }
                     }
                 }
             }
