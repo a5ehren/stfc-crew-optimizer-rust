@@ -60,8 +60,10 @@ fn app_icon_is_wired_for_runtime_and_bundles() {
     assert!(release_workflow.contains("release:\n    types:\n      - published"));
     assert!(release_workflow.contains("permissions: {}"));
     assert!(release_workflow.contains("permissions:\n      contents: write"));
+    assert!(release_workflow.contains("x86_64-pc-windows-msvc"));
+    assert!(release_workflow.contains("aarch64-pc-windows-msvc"));
+    assert!(release_workflow.contains("dx bundle --platform windows --target \"${{ matrix.target }}\" --package-types msi --release"));
     assert!(release_workflow.contains("./scripts/package-macos-universal-app.sh"));
-    assert!(release_workflow.contains("dx bundle --platform windows --release"));
     assert!(release_workflow.contains("gh release upload \"${{ github.event.release.tag_name }}\""));
     assert!(ci_workflow.contains("permissions:\n  contents: read"));
     assert!(ci_workflow.contains("actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10"));
