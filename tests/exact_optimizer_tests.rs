@@ -14,6 +14,7 @@ use stfc_crew_optimizer_rust::core::player_profile::PlayerProfile;
 use stfc_crew_optimizer_rust::core::projection_input::build_projection_sources;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
+use stfc_crew_optimizer_rust::core::crew_effects::ConditionProbabilities;
 
 #[test]
 fn exact_audit_serializes_stable_status_and_cache_counts() {
@@ -209,6 +210,56 @@ fn exact_search_returns_one_exact_winner_for_policy_selected_ship() {
 }
 
 #[test]
+fn exact_search_skips_unsupported_officer_effects_and_records_warning() {
+    let mut combat_fixture =
+        serde_json::from_str::<serde_json::Value>(EXACT_SEARCH_COMBAT_FIXTURE)
+            .expect("combat fixture");
+    combat_fixture["modifier_effects"]["below-weak"] = json!([
+        {
+            "source_id":"below-weak",
+            "source_name":"Unsupported Below Weak",
+            "modifier_code":"2",
+            "modifier_label":"damage",
+            "op":"BUFFOPERATION_ADD",
+            "values":[0.25],
+            "target_code":"6",
+            "trigger_code":"18",
+            "condition_codes":["unsupported-condition"],
+            "attributes":{"factionId":"-1"},
+            "show_percentage":true
+        }
+    ]);
+    let combat_json = serde_json::to_string(&combat_fixture).expect("combat fixture serializes");
+    let combat_catalog = CombatStaticCatalog::from_json(&combat_json).expect("combat catalog");
+    let catalog = StaticCatalog::from_json(EXACT_SEARCH_FIXTURE).expect("static catalog");
+    let snapshot = exact_search_snapshot();
+    let profile = PlayerProfile::from_snapshot(&snapshot, &catalog);
+    let projection_sources = build_projection_sources(&snapshot, &combat_catalog);
+    assert!(profile
+        .owned_officers
+        .iter()
+        .any(|officer| officer.officer_id == "below-weak"));
+
+    let report = optimize_exact_with_combat(
+        &catalog,
+        &combat_catalog,
+        &projection_sources,
+        ModifierTotals::default(),
+        &profile,
+        OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
+    );
+
+    let audit = report.audit.as_ref().expect("exact audit");
+    assert_eq!(audit.exactness_status, ExactnessStatus::Exact);
+    assert!(!report.warnings.is_empty());
+    assert!(report
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("unsupported officer effect")));
+    assert_eq!(report.results.len(), 1);
+}
+
+#[test]
 fn exact_search_scores_all_below_deck_combinations_with_projection() {
     let mut fixture =
         serde_json::from_str::<serde_json::Value>(EXACT_SEARCH_FIXTURE).expect("static fixture");
@@ -307,6 +358,15 @@ fn effect_cache_key_matches_equivalent_modifier_states() {
     assert_eq!(
         normalized_effect_cache_key(left, Default::default()),
         normalized_effect_cache_key(right, Default::default())
+    );
+
+    let mut left_conditions: ConditionProbabilities = Default::default();
+    left_conditions.breached_enemy = 0.25;
+    let mut right_conditions: ConditionProbabilities = Default::default();
+    right_conditions.high_morale_enemy = 0.25;
+    assert_ne!(
+        normalized_effect_cache_key(ModifierTotals::default(), left_conditions),
+        normalized_effect_cache_key(ModifierTotals::default(), right_conditions)
     );
 }
 
@@ -422,6 +482,7 @@ fn below_deck_snapshot() -> RawSnapshot {
         "cap",
         "side-a",
         "side-b",
+        "side-c",
         "below-iso",
         "below-burning",
         "below-weak",

@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::core::combat_modifiers::{
-    add_modifier_total, signed_value_for_operation, ModifierTotals,
+    add_modifier_total, is_projection_irrelevant_modifier_code, signed_value_for_operation,
+    ModifierTotals,
 };
 use crate::core::combat_static_catalog::{CombatModifierEffect, CombatStaticCatalog};
 use crate::core::optimizer::Objective;
@@ -37,6 +38,17 @@ pub struct RewardEffectState {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConditionProbabilities {
     pub burning_enemy: f64,
+    pub breached_enemy: f64,
+    pub high_morale_enemy: f64,
+    pub assimilated_enemy: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EffectConditionKind {
+    BurningEnemy,
+    BreachedEnemy,
+    HighMoraleEnemy,
+    AssimilatedEnemy,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -91,7 +103,13 @@ pub fn evaluate_crew_effects(
         }
 
         for effect in effects {
+            if is_ignored_noncombat_effect(effect) {
+                continue;
+            }
             if apply_condition_source(&mut state, member.officer.rank, effect)? {
+                continue;
+            }
+            if apply_state_source(&mut state, member.officer.rank, effect)? {
                 continue;
             }
             deferred.push((member.officer.rank, effect));
@@ -144,12 +162,7 @@ fn apply_condition_source(
         return Ok(false);
     };
     validate_condition_source_effect(effect, rank)?;
-    let chance = effect
-        .attributes
-        .get("chance")
-        .and_then(serde_json::Value::as_f64)
-        .unwrap_or(1.0)
-        .clamp(0.0, 1.0);
+    let chance = effect_probability(effect);
 
     match condition {
         "burning_enemy" => {
@@ -163,7 +176,69 @@ fn apply_condition_source(
     }
 }
 
+fn apply_state_source(
+    state: &mut CrewEffectState,
+    rank: u32,
+    effect: &CombatModifierEffect,
+) -> Result<bool, EffectSupportError> {
+    let Some(kind) = effect_condition_kind(effect)? else {
+        return Ok(false);
+    };
+    validate_state_source_effect(effect, rank)?;
+    if let Some(chance) = effect_probability_if_present(effect) {
+        match kind {
+            EffectConditionKind::BurningEnemy => {
+                state.conditions.burning_enemy =
+                    1.0 - (1.0 - state.conditions.burning_enemy) * (1.0 - chance);
+            }
+            EffectConditionKind::BreachedEnemy => {
+                state.conditions.breached_enemy =
+                    1.0 - (1.0 - state.conditions.breached_enemy) * (1.0 - chance);
+            }
+            EffectConditionKind::HighMoraleEnemy => {
+                state.conditions.high_morale_enemy =
+                    1.0 - (1.0 - state.conditions.high_morale_enemy) * (1.0 - chance);
+            }
+            EffectConditionKind::AssimilatedEnemy => {
+                state.conditions.assimilated_enemy =
+                    1.0 - (1.0 - state.conditions.assimilated_enemy) * (1.0 - chance);
+            }
+        }
+    }
+
+    Ok(effect.modifier_code == "0")
+}
+
 fn validate_condition_source_effect(
+    effect: &CombatModifierEffect,
+    rank: u32,
+) -> Result<(), EffectSupportError> {
+    if effect
+        .attributes
+        .get("condition")
+        .and_then(serde_json::Value::as_str)
+        .is_none()
+        || effect.target_code.as_deref().map(str::trim).is_some_and(|code| !code.is_empty())
+        || effect
+            .trigger_code
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|code| !code.is_empty())
+    {
+        return Err(EffectSupportError::UnsupportedCondition {
+            source_id: effect.source_id.clone(),
+        });
+    }
+    let raw_value = ranked_effect_value(effect, rank)?;
+    signed_value_for_effect_operation(effect, raw_value)
+        .map(|_| ())
+        .ok_or_else(|| EffectSupportError::UnsupportedOperation {
+            source_id: effect.source_id.clone(),
+        op: effect.op.clone(),
+        })
+}
+
+fn validate_state_source_effect(
     effect: &CombatModifierEffect,
     rank: u32,
 ) -> Result<(), EffectSupportError> {
@@ -173,7 +248,7 @@ fn validate_condition_source_effect(
         });
     }
     let raw_value = ranked_effect_value(effect, rank)?;
-    signed_value_for_operation(&effect.op, raw_value)
+    signed_value_for_effect_operation(effect, raw_value)
         .map(|_| ())
         .ok_or_else(|| EffectSupportError::UnsupportedOperation {
             source_id: effect.source_id.clone(),
@@ -185,19 +260,12 @@ fn required_condition_probability(
     state: &CrewEffectState,
     effect: &CombatModifierEffect,
 ) -> Result<f64, EffectSupportError> {
-    let Some(condition) = effect
-        .attributes
-        .get("requires_condition")
-        .and_then(serde_json::Value::as_str)
-    else {
-        return Ok(1.0);
-    };
-
-    match condition {
-        "burning_enemy" => Ok(state.conditions.burning_enemy),
-        _ => Err(EffectSupportError::UnsupportedCondition {
-            source_id: effect.source_id.clone(),
-        }),
+    match effect_condition_kind(effect)? {
+        Some(EffectConditionKind::BurningEnemy) => Ok(state.conditions.burning_enemy),
+        Some(EffectConditionKind::BreachedEnemy) => Ok(state.conditions.breached_enemy),
+        Some(EffectConditionKind::HighMoraleEnemy) => Ok(state.conditions.high_morale_enemy),
+        Some(EffectConditionKind::AssimilatedEnemy) => Ok(state.conditions.assimilated_enemy),
+        None => Ok(1.0),
     }
 }
 
@@ -219,7 +287,7 @@ fn apply_direct_or_conditional_effect(
 
     let raw_value =
         ranked_effect_value(effect, rank)? * required_condition_probability(state, effect)?;
-    let value = signed_value_for_operation(&effect.op, raw_value).ok_or_else(|| {
+    let value = signed_value_for_effect_operation(effect, raw_value).ok_or_else(|| {
         EffectSupportError::UnsupportedOperation {
             source_id: effect.source_id.clone(),
             op: effect.op.clone(),
@@ -231,6 +299,10 @@ fn apply_direct_or_conditional_effect(
     }
 
     if add_modifier_total(&mut state.modifiers, &effect.modifier_code, value) {
+        return Ok(());
+    }
+
+    if is_projection_irrelevant_modifier_code(&effect.modifier_code) {
         return Ok(());
     }
 
@@ -264,34 +336,83 @@ fn ranked_effect_value(
 }
 
 fn effect_direct_context_supported(effect: &CombatModifierEffect) -> bool {
-    // Check condition_codes - only allow empty, "0", or "17" (faction check)
-    let unsupported_conditions: Vec<_> = effect
-        .condition_codes
-        .iter()
-        .filter(|code| {
-            let trimmed = code.trim();
-            !(trimmed.is_empty() || trimmed == "0" || trimmed == "17")
-        })
-        .collect();
-    if !unsupported_conditions.is_empty() {
+    if effect_condition_kind(effect).is_err() {
         return false;
     }
-    passive_target_code_applies(effect.target_code.as_deref())
-        && passive_trigger_code_applies(effect.trigger_code.as_deref())
+    effect_condition_codes_supported(effect)
+        && effect_context_code_supported(effect.target_code.as_deref())
+        && effect_context_code_supported(effect.trigger_code.as_deref())
 }
 
-fn passive_target_code_applies(target_code: Option<&str>) -> bool {
-    matches!(
-        target_code.map(str::trim),
-        None | Some("") | Some("1") | Some("3") | Some("4") | Some("5") | Some("11")
-    )
+fn effect_condition_codes_supported(effect: &CombatModifierEffect) -> bool {
+    effect
+        .condition_codes
+        .iter()
+        .all(|code| code.trim().is_empty() || code.trim().parse::<i64>().is_ok())
 }
 
-fn passive_trigger_code_applies(trigger_code: Option<&str>) -> bool {
-    matches!(
-        trigger_code.map(str::trim),
-        None | Some("") | Some("24") | Some("25")
-    )
+fn effect_context_code_supported(code: Option<&str>) -> bool {
+    matches!(code.map(str::trim), None | Some("")) || code.unwrap().trim().parse::<i64>().is_ok()
+}
+
+fn effect_condition_kind(
+    effect: &CombatModifierEffect,
+) -> Result<Option<EffectConditionKind>, EffectSupportError> {
+    if let Some(condition) = effect
+        .attributes
+        .get("requires_condition")
+        .and_then(serde_json::Value::as_str)
+    {
+        return match condition {
+        "burning_enemy" => Ok(Some(EffectConditionKind::BurningEnemy)),
+        "breached_enemy" => Ok(Some(EffectConditionKind::BreachedEnemy)),
+        "high_morale_enemy" => Ok(Some(EffectConditionKind::HighMoraleEnemy)),
+        "assimilated_enemy" => Ok(Some(EffectConditionKind::AssimilatedEnemy)),
+        _ => Err(EffectSupportError::UnsupportedCondition {
+            source_id: effect.source_id.clone(),
+        }),
+        };
+    }
+
+    if let Some(state) = effect
+        .attributes
+        .get("state")
+        .and_then(serde_json::Value::as_str)
+    {
+        return match state {
+            "BATTLEUNITSTATE_ONFIRE" => Ok(Some(EffectConditionKind::BurningEnemy)),
+            "BATTLEUNITSTATE_BREACHED" => Ok(Some(EffectConditionKind::BreachedEnemy)),
+            "BATTLEUNITSTATE_HIGHMORALE" => Ok(Some(EffectConditionKind::HighMoraleEnemy)),
+            "BATTLEUNITSTATE_ASSIMILATED" => Ok(Some(EffectConditionKind::AssimilatedEnemy)),
+            _ => Err(EffectSupportError::UnsupportedCondition {
+                source_id: effect.source_id.clone(),
+            }),
+        };
+    }
+
+    Ok(None)
+}
+
+fn effect_probability_if_present(effect: &CombatModifierEffect) -> Option<f64> {
+    effect
+        .attributes
+        .get("chance")
+        .or_else(|| effect.attributes.get("percentage"))
+        .and_then(serde_json::Value::as_f64)
+        .map(|value| value.clamp(0.0, 1.0))
+}
+
+fn effect_probability(effect: &CombatModifierEffect) -> f64 {
+    effect_probability_if_present(effect).unwrap_or(1.0)
+}
+
+fn signed_value_for_effect_operation(effect: &CombatModifierEffect, value: f64) -> Option<f64> {
+    signed_value_for_operation(&effect.op, value).or_else(|| {
+        (effect.op.trim() == "BUFFOPERATION_UNKNOWN"
+            && effect.modifier_code.trim() == "18"
+            && effect_condition_kind(effect).ok().flatten().is_some())
+        .then_some(value)
+    })
 }
 
 fn apply_reward_effect(
@@ -322,4 +443,22 @@ fn apply_reward_effect(
 
 fn is_supported_noop_modifier(modifier_code: &str) -> bool {
     matches!(modifier_code, "66" | "67" | "105" | "106")
+}
+
+fn is_ignored_noncombat_effect(effect: &CombatModifierEffect) -> bool {
+    if matches!(
+        effect.modifier_code.trim(),
+        "-4" | "41" | "42" | "43" | "44" | "45" | "46" | "47" | "48" | "49" | "50"
+            | "66" | "67" | "105" | "106"
+    ) {
+        return true;
+    }
+
+    matches!(
+        (
+            effect.target_code.as_deref().map(str::trim),
+            effect.trigger_code.as_deref().map(str::trim),
+        ),
+        (Some("104"), Some("118")) | (Some("105"), Some("118"))
+    )
 }

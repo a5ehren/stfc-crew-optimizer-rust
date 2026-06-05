@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use stfc_crew_optimizer_rust::core::app_state::AppHandle;
+use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::optimizer::{ExactnessStatus, Objective, OptimizationRequest};
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::snapshot_store::{save_snapshot, SnapshotStoreError};
@@ -146,6 +147,57 @@ fn runtime_error_is_visible_on_dashboard() {
         app.dashboard().last_error,
         Some("start local sync receiver: address already in use".to_string())
     );
+}
+
+#[test]
+fn optimizer_warnings_are_appended_to_a_file_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    let app = AppHandle::load(
+        path,
+        empty_catalog(),
+        "http://127.0.0.1:38571/sync".to_string(),
+    );
+
+    app.record_optimizer_warnings(&[
+        "unsupported officer effect: unsupported condition on effect from 235386558".to_string(),
+        "dropping bridge officer Airiam".to_string(),
+    ]);
+
+    let log_path = dir.path().join("optimizer.log");
+    let log = std::fs::read_to_string(&log_path).expect("optimizer log written");
+    assert!(log.contains("unsupported officer effect"));
+    assert!(!log.contains("dropping bridge officer Airiam"));
+}
+
+#[test]
+fn optimize_target_refreshes_optimizer_log_from_the_optimizer_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("latest-sync-snapshot.json");
+    save_snapshot(&path, &optimizer_warning_snapshot()).expect("snapshot saved");
+    let app = AppHandle::load_with_combat_catalog(
+        path.clone(),
+        optimizer_warning_catalog(),
+        optimizer_warning_combat_catalog(),
+        "http://127.0.0.1:38571/sync".to_string(),
+    );
+
+    let report = app.optimize_target(OptimizationRequest::new(
+        "target-hull-104050527",
+        Objective::StandardLoot,
+    ));
+
+    assert!(!report.warnings.is_empty());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("unsupported officer effect"))
+    );
+
+    let log_path = dir.path().join("optimizer.log");
+    let log = std::fs::read_to_string(&log_path).expect("optimizer log written by optimize_target");
+    assert!(log.contains("unsupported officer effect"));
 }
 
 #[test]
@@ -334,11 +386,134 @@ fn optimizer_catalog() -> StaticCatalog {
     ]))
     .unwrap();
     catalog.officers = serde_json::from_value(json!([
-        {"id":"101","display_name":"Loot Captain","attack_bonus":0.20,"defense_bonus":0.02,"loot_bonus":0.35,"rep_bonus":0.0},
-        {"id":"102","display_name":"Shield Captain","attack_bonus":0.14,"defense_bonus":0.32,"loot_bonus":0.0,"rep_bonus":0.0},
-        {"id":"103","display_name":"Damage Officer","attack_bonus":0.22,"defense_bonus":0.01,"loot_bonus":0.0,"rep_bonus":0.0},
-        {"id":"104","display_name":"Reputation Officer","attack_bonus":0.03,"defense_bonus":0.08,"loot_bonus":0.0,"rep_bonus":0.25}
+        {
+            "id":"101",
+            "display_name":"Loot Captain",
+            "attack_bonus":0.20,
+            "defense_bonus":0.02,
+            "loot_bonus":0.35,
+            "rep_bonus":0.0,
+            "captain_ability_id":"995235812"
+        },
+        {
+            "id":"102",
+            "display_name":"Shield Captain",
+            "attack_bonus":0.14,
+            "defense_bonus":0.32,
+            "loot_bonus":0.0,
+            "rep_bonus":0.0,
+            "officer_ability_id":"996629693"
+        },
+        {
+            "id":"103",
+            "display_name":"Damage Officer",
+            "attack_bonus":0.22,
+            "defense_bonus":0.01,
+            "loot_bonus":0.0,
+            "rep_bonus":0.0,
+            "officer_ability_id":"995891970"
+        },
+        {
+            "id":"104",
+            "display_name":"Reputation Officer",
+            "attack_bonus":0.03,
+            "defense_bonus":0.08,
+            "loot_bonus":0.0,
+            "rep_bonus":0.25,
+            "below_deck_ability_id":"995454242"
+        }
     ]))
     .unwrap();
     catalog
+}
+
+fn optimizer_warning_catalog() -> StaticCatalog {
+    let mut catalog = optimizer_catalog();
+    catalog.officers = serde_json::from_value(json!([
+        {
+            "id": "101",
+            "display_name": "Unsupported Captain",
+            "rarity": "RARITY_COMMON",
+            "captain_ability_id": "cap-unknown"
+        },
+        {
+            "id": "102",
+            "display_name": "Supported Bridge A",
+            "rarity": "RARITY_COMMON",
+            "officer_ability_id": "bridge-good"
+        },
+        {
+            "id": "103",
+            "display_name": "Supported Bridge B",
+            "rarity": "RARITY_COMMON",
+            "officer_ability_id": "bridge-good"
+        }
+    ]))
+    .unwrap();
+    catalog
+}
+
+fn optimizer_warning_combat_catalog() -> CombatStaticCatalog {
+    CombatStaticCatalog::from_json(
+        r#"{
+  "build_label": "warning-combat-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "cap-unknown": [{
+      "source_id": "cap-unknown",
+      "source_name": "Unsupported Captain",
+      "modifier_code": "999999",
+      "modifier_label": "unknown",
+      "op": "BUFFOPERATION_ADD",
+      "values": [1.0],
+      "show_percentage": true
+    }],
+    "bridge-good": [{
+      "source_id": "bridge-good",
+      "source_name": "Supported Bridge",
+      "modifier_code": "2",
+      "modifier_label": "all damage",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "1",
+      "trigger_code": "24",
+      "condition_codes": ["27"],
+      "values": [0.10],
+      "show_percentage": true
+    }]
+  }
+}"#,
+    )
+    .expect("combat catalog parses")
+}
+
+fn optimizer_warning_snapshot() -> RawSnapshot {
+    let mut snapshot = RawSnapshot::default();
+    snapshot
+        .by_type
+        .entry("ship".to_string())
+        .or_default()
+        .insert(
+            "ship-1".to_string(),
+            json!({
+                "type":"ship",
+                "psid":"ship-1",
+                "hull_id":"2529591723",
+                "level":35,
+                "tier":7,
+                "components":["1770662492", "939992577", "3352331515", "754701368"]
+            }),
+        );
+    snapshot
+        .by_type
+        .entry("officer".to_string())
+        .or_default()
+        .insert(
+            "101".to_string(),
+            json!({"type":"officer","oid":"101","rank":1,"level":1}),
+        );
+    snapshot
 }

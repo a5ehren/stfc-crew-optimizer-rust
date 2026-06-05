@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex, RwLock,
@@ -55,6 +57,20 @@ pub struct AppHandle {
 
 impl AppHandle {
     pub fn load(snapshot_path: PathBuf, catalog: StaticCatalog, receiver_url: String) -> Self {
+        Self::load_with_combat_catalog(
+            snapshot_path,
+            catalog,
+            CombatStaticCatalog::embedded().expect("load embedded combat static catalog"),
+            receiver_url,
+        )
+    }
+
+    pub fn load_with_combat_catalog(
+        snapshot_path: PathBuf,
+        catalog: StaticCatalog,
+        combat_catalog: CombatStaticCatalog,
+        receiver_url: String,
+    ) -> Self {
         let (snapshot, last_error) = match load_snapshot(&snapshot_path) {
             Ok(snapshot) => (snapshot, None),
             Err(error) => (RawSnapshot::default(), Some(error.to_string())),
@@ -72,9 +88,7 @@ impl AppHandle {
             revision_tx: Arc::new(revision_tx),
             snapshot_path,
             catalog: Arc::new(catalog),
-            combat_catalog: Arc::new(
-                CombatStaticCatalog::embedded().expect("load embedded combat static catalog"),
-            ),
+            combat_catalog: Arc::new(combat_catalog),
             receiver_url,
         }
     }
@@ -226,20 +240,63 @@ impl AppHandle {
         let profile = PlayerProfile::from_snapshot(&snapshot, &self.catalog);
         let projection_sources = build_projection_sources(&snapshot, &self.combat_catalog);
         let modifier_aggregation = aggregate_supported_modifiers(&snapshot, &self.combat_catalog);
-        optimize_with_combat(
+        let report = optimize_with_combat(
             &self.catalog,
             &self.combat_catalog,
             &projection_sources,
             modifier_aggregation.totals,
             &profile,
             request,
-        )
+        );
+        self.record_optimizer_warnings(&report.warnings);
+        report
+    }
+
+    pub fn record_optimizer_warnings(&self, warnings: &[String]) {
+        let catalog_warnings = warnings
+            .iter()
+            .filter(|warning| is_catalog_issue_warning(warning))
+            .collect::<Vec<_>>();
+        if catalog_warnings.is_empty() {
+            return;
+        }
+
+        let log_path = self.optimizer_log_path();
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let mut file = match OpenOptions::new().create(true).append(true).open(&log_path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.record_runtime_error(format!(
+                    "write optimizer log at {}: {error}",
+                    log_path.display()
+                ));
+                return;
+            }
+        };
+
+        for warning in catalog_warnings {
+            let _ = writeln!(file, "{warning}");
+        }
     }
 
     fn advance_revision(&self) {
         let next_revision = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.revision_tx.send(next_revision);
     }
+
+    fn optimizer_log_path(&self) -> PathBuf {
+        self.snapshot_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("optimizer.log")
+    }
+}
+
+fn is_catalog_issue_warning(warning: &str) -> bool {
+    warning.contains("unsupported officer effect:")
 }
 
 fn maybe_log_combat_readiness_debug(

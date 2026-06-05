@@ -221,6 +221,7 @@ pub(crate) fn add_modifier_total(
 ) -> bool {
     match modifier_code {
         "2" => totals.all_damage += value,
+        "18" => totals.all_damage += value,
         "3" => totals.shot_count += value,
         "4" => totals.all_load_speed += value,
         "5" => totals.all_reload_speed += value,
@@ -308,41 +309,60 @@ pub(crate) fn set_modifier_total(
     true
 }
 
-fn is_projection_irrelevant_modifier_code(modifier_code: &str) -> bool {
+pub(crate) fn is_projection_irrelevant_modifier_code(modifier_code: &str) -> bool {
     let Ok(code) = modifier_code.parse::<i64>() else {
         return false;
     };
     matches!(
         code,
-        20..=55 // cargo, rewards, mining, and repair time/cost modifiers
+        14..=15 // combat utility / repair modifiers not projected
+            | 20..=55 // cargo, rewards, mining, and repair time/cost modifiers
             | 62..=68 // movement/cargo utility
+            | 77..=82 // live utility codes not used in combat projection
             | 83..=87 // server-only station/academy modifiers not present in the client enum
             | 100..=143 // economy, jobs, scans, forcefield, inventory, and armada size
+            | 144 // live utility code
             | 145..=179 // reward and active-skill utility modifiers
             | 201..=222 // armada/skill rewards and forbidden-tech cost modifiers
             | 224 // armada unlock flag
             | 226..=228 // cutting-beam and forbidden-tech costs
             | 233 // simultaneous armada count
+            | 241 // live utility code
             | 242 // reward multipliers
             | 244..=245 // reward multipliers
             | 251 // cutting-beam charge count
-            | 65003 // current server-only reward/utility modifier
+            | 252..=253 // live utility codes
+            | 3000 // live utility code
+            | 65001..=65004 // live utility codes
             | 67002..=67003 // jumping point cost and trellium rewards
+            | 68004..=68005 // live utility codes
             | 68001..=68003 // self-healing active-skill utility
             | 690010 // current server-only reward/utility modifier
+            | 70002 // live utility code
             | 71001 // hostile loot
             | 72001..=72004 // chaos-tech costs/current utility modifier
+            | 73001..=73002 // live utility codes
             | 73003 // current server-only reward/utility modifier
+            | 74004 // live utility code
             | 74003 // current server-only reward/utility modifier
             | 75003..=75004 // current reward/loot multipliers
+            | 75005 // live utility code
             | 76001 // current server-only reward/utility modifier
             | 77001..=77005 // chain-shot resources and count
             | 78001..=78016 // synergy costs and WOK rewards
             | 79002..=79006 // synergy costs
+            | 80001 // live utility code
             | 80002..=80004 // transogen/current reward modifiers
+            | 810..=815 // live utility codes
+            | 82002 // live utility code
+            | 83001 // live utility code
+            | 84003..=84005 // live utility codes
             | 84001 // solo outpost armada fleet size
+            | 85001..=85002 // live utility codes
             | 87001 // outpost unlock flag
+            | 87006..=87007 // live utility codes
             | 87005 // cross-alliance armada count
+            | 90001..=90002 // live utility codes
     )
 }
 

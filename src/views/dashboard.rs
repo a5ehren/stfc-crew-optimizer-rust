@@ -428,7 +428,7 @@ fn SyncDashboardPanel(
     let subtitle = translator.text(TextKey::SyncDashboardSubtitle).to_string();
 
     rsx! {
-        Collapsible { class: "sync-dashboard-panel", default_open: true,
+        Collapsible { class: "sync-dashboard-panel", default_open: false,
             CollapsibleTrigger { class: "sync-dashboard-summary",
                 h2 { "{title}" }
                 span { class: "summary-note", "{subtitle}" }

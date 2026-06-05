@@ -629,15 +629,10 @@ fn target_counter_ship_ids(target: &TargetSpec) -> Vec<String> {
 }
 
 fn select_officer_pools(officers: &[OwnedOfficer], objective: Objective) -> OfficerPools {
-    let captain_metadata_available = officers.iter().any(has_captain_slot_metadata);
-    let bridge_metadata_available = officers.iter().any(has_bridge_slot_metadata);
     let (captains, captain_eligible_count) =
-        select_ranked_officers(officers, objective, |officer| {
-            !captain_metadata_available || captain_slot_eligible(officer)
-        });
-    let (bridge, bridge_eligible_count) = select_ranked_officers(officers, objective, |officer| {
-        !bridge_metadata_available || bridge_slot_eligible(officer)
-    });
+        select_ranked_officers(officers, objective, captain_slot_eligible);
+    let (bridge, bridge_eligible_count) =
+        select_ranked_officers(officers, objective, bridge_slot_eligible);
 
     OfficerPools {
         captains,
@@ -673,10 +668,9 @@ fn select_below_deck_pool(
     officers: &[OwnedOfficer],
     objective: Objective,
 ) -> (Vec<OwnedOfficer>, usize) {
-    let below_deck_metadata_available = officers.iter().any(has_below_deck_slot_metadata);
     let mut ranked = officers
         .iter()
-        .filter(|officer| !below_deck_metadata_available || below_deck_slot_eligible(officer))
+        .filter(|officer| below_deck_slot_eligible(officer))
         .cloned()
         .collect::<Vec<_>>();
     let eligible_count = ranked.len();
@@ -687,24 +681,6 @@ fn select_below_deck_pool(
     });
     ranked.truncate(MAX_BELOW_DECK_CANDIDATES);
     (ranked, eligible_count)
-}
-
-fn has_captain_slot_metadata(officer: &OwnedOfficer) -> bool {
-    officer.spec.captain_ability_id.is_some()
-        || officer.spec.captain_ability_pvp_only
-        || officer.spec.captain_ability_non_combat_only
-}
-
-fn has_bridge_slot_metadata(officer: &OwnedOfficer) -> bool {
-    officer.spec.officer_ability_id.is_some()
-        || officer.spec.officer_ability_pvp_only
-        || officer.spec.officer_ability_non_combat_only
-}
-
-fn has_below_deck_slot_metadata(officer: &OwnedOfficer) -> bool {
-    officer.spec.below_deck_ability_id.is_some()
-        || officer.spec.below_deck_ability_pvp_only
-        || officer.spec.below_deck_ability_non_combat_only
 }
 
 fn captain_slot_eligible(officer: &OwnedOfficer) -> bool {

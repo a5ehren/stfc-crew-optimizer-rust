@@ -295,6 +295,211 @@ fn burning_probability_enables_conditional_bridge_damage_bonus() {
 }
 
 #[test]
+fn on_fire_condition_state_maps_to_burning_damage_bonus() {
+    let combat_catalog = CombatStaticCatalog::from_json(ON_FIRE_EFFECT_FIXTURE).expect("combat");
+    let burner = officer(
+        "below",
+        "Burning Source",
+        None,
+        None,
+        Some("below-burning"),
+        0.0,
+        0.0,
+        0.0,
+    );
+    let bridge = officer(
+        "bridge",
+        "On Fire Bridge",
+        None,
+        Some("side-on-fire"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[
+            CrewMemberEffectInput::new(&burner, OfficerRole::BelowDeck),
+            CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge),
+        ],
+    )
+    .expect("on-fire state is supported");
+
+    assert_eq!(state.conditions.burning_enemy, 0.85);
+    assert!((state.modifiers.all_damage - 0.51).abs() < 0.000001);
+}
+
+#[test]
+fn state_condition_effects_use_expected_value_for_each_supported_state() {
+    let combat_catalog =
+        CombatStaticCatalog::from_json(STATE_EFFECT_FIXTURE).expect("combat catalog");
+    let officers = [
+        officer(
+            "burn",
+            "Burn State",
+            None,
+            Some("burn-state"),
+            None,
+            0.0,
+            0.0,
+            0.0,
+        ),
+        officer(
+            "breach",
+            "Breach State",
+            None,
+            Some("breach-state"),
+            None,
+            0.0,
+            0.0,
+            0.0,
+        ),
+        officer(
+            "morale",
+            "Morale State",
+            None,
+            Some("morale-state"),
+            None,
+            0.0,
+            0.0,
+            0.0,
+        ),
+        officer(
+            "assimilated",
+            "Assimilated State",
+            None,
+            Some("assimilated-state"),
+            None,
+            0.0,
+            0.0,
+            0.0,
+        ),
+    ];
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[
+            CrewMemberEffectInput::new(&officers[0], OfficerRole::Bridge),
+            CrewMemberEffectInput::new(&officers[1], OfficerRole::Bridge),
+            CrewMemberEffectInput::new(&officers[2], OfficerRole::Bridge),
+            CrewMemberEffectInput::new(&officers[3], OfficerRole::Bridge),
+        ],
+    )
+    .expect("state effects are supported");
+
+    assert!((state.conditions.burning_enemy - 0.5).abs() < 0.000001);
+    assert!((state.conditions.breached_enemy - 0.4).abs() < 0.000001);
+    assert!((state.conditions.high_morale_enemy - 0.3).abs() < 0.000001);
+    assert!((state.conditions.assimilated_enemy - 0.2).abs() < 0.000001);
+    assert!((state.modifiers.all_damage - 1.4).abs() < 0.000001);
+}
+
+#[test]
+fn noncombat_crew_effects_are_ignored() {
+    let combat_catalog = CombatStaticCatalog::from_json(NONCOMBAT_EFFECT_FIXTURE).expect("combat");
+    let bridge = officer(
+        "bridge",
+        "Utility Bridge",
+        None,
+        Some("utility-bridge"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect("noncombat effects are ignored");
+
+    assert_eq!(state, Default::default());
+}
+
+#[test]
+fn unknown_operation_state_effects_use_the_state_fallback() {
+    let combat_catalog =
+        CombatStaticCatalog::from_json(UNKNOWN_OPERATION_STATE_FIXTURE).expect("combat catalog");
+    let bridge = officer(
+        "bridge",
+        "Unknown Op State",
+        None,
+        Some("unknown-op-state"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect("unknown state operation is supported");
+
+    assert!((state.conditions.high_morale_enemy - 0.5).abs() < 0.000001);
+}
+
+#[test]
+fn numeric_condition_codes_are_supported_for_combat_effects() {
+    let combat_catalog =
+        CombatStaticCatalog::from_json(NUMERIC_CONDITION_EFFECT_FIXTURE).expect("combat catalog");
+    let bridge = officer(
+        "bridge",
+        "Numeric Condition Bridge",
+        None,
+        Some("numeric-condition"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect("numeric combat condition codes are supported");
+
+    assert!((state.modifiers.all_damage - 0.25).abs() < 0.000001);
+}
+
+#[test]
+fn numeric_context_combat_gates_support_combat_math_and_ignore_projection_noise() {
+    let combat_catalog =
+        CombatStaticCatalog::from_json(COMBAT_GATE_VARIANT_FIXTURE).expect("combat catalog");
+    let bridge = officer(
+        "bridge",
+        "Gate Variant Bridge",
+        None,
+        Some("gate-variant"),
+        None,
+        0.0,
+        0.0,
+        0.0,
+    );
+
+    let state = evaluate_crew_effects(
+        &combat_catalog,
+        Objective::KillsPerHull,
+        &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+    )
+    .expect("numeric combat gates are supported");
+
+    assert!((state.modifiers.shield_repair - 0.2).abs() < 0.000001);
+    assert!((state.modifiers.all_defense - 0.3).abs() < 0.000001);
+    assert_eq!(state.reward, Default::default());
+}
+
+#[test]
 fn condition_sources_preserve_fail_closed_validation() {
     let combat_catalog = CombatStaticCatalog::from_json(BURNING_EFFECT_FIXTURE).expect("combat");
     let mut rank_zero = officer(
@@ -597,6 +802,141 @@ const COMBAT_EFFECT_FIXTURE: &str = r#"{
   }
 }"#;
 
+const NONCOMBAT_EFFECT_FIXTURE: &str = r#"{
+  "build_label": "noncombat-effect-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "utility-bridge": [{
+      "source_id": "utility-bridge",
+      "source_name": "Utility Bridge",
+      "modifier_code": "112",
+      "modifier_label": "utility",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "104",
+      "trigger_code": "118",
+      "condition_codes": ["118"],
+      "attributes": {
+        "resources": ["12345"]
+      },
+      "values": [0.1],
+      "show_percentage": true
+    }],
+    "utility-noop": [{
+      "source_id": "utility-noop",
+      "source_name": "Utility Noop",
+      "modifier_code": "66",
+      "modifier_label": "utility",
+      "op": "BUFFOPERATION_UNKNOWN",
+      "target_code": "6",
+      "trigger_code": "999",
+      "condition_codes": ["unsupported"],
+      "values": [1.0],
+      "show_percentage": true
+    }]
+  }
+}"#;
+
+const UNKNOWN_OPERATION_STATE_FIXTURE: &str = r#"{
+  "build_label": "unknown-operation-state-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "unknown-op-state": [{
+      "source_id": "unknown-op-state",
+      "source_name": "Unknown Op State",
+      "modifier_code": "18",
+      "modifier_label": "morale",
+      "op": "BUFFOPERATION_UNKNOWN",
+      "target_code": "1",
+      "trigger_code": "18",
+      "condition_codes": ["43"],
+      "attributes": {
+        "factionId": "-1",
+        "numRounds": 1,
+        "percentage": 0.5,
+        "state": "BATTLEUNITSTATE_HIGHMORALE"
+      },
+      "values": [1.0],
+      "show_percentage": true
+    }]
+  }
+}"#;
+
+const NUMERIC_CONDITION_EFFECT_FIXTURE: &str = r#"{
+  "build_label": "numeric-condition-effect-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "numeric-condition": [{
+      "source_id": "numeric-condition",
+      "source_name": "Numeric Condition",
+      "modifier_code": "2",
+      "modifier_label": "all damage",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "1",
+      "trigger_code": "25",
+      "condition_codes": ["27", "131", "240"],
+      "values": [0.25],
+      "show_percentage": true
+    }]
+  }
+}"#;
+
+const COMBAT_GATE_VARIANT_FIXTURE: &str = r#"{
+  "build_label": "combat-gate-variant-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "gate-variant": [{
+      "source_id": "gate-variant",
+      "source_name": "Gate Variant",
+      "modifier_code": "16",
+      "modifier_label": "shield repair",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "1",
+      "trigger_code": "18",
+      "condition_codes": ["27", "131"],
+      "values": [0.20],
+      "show_percentage": true
+    }, {
+      "source_id": "gate-variant",
+      "source_name": "Gate Variant",
+      "modifier_code": "73",
+      "modifier_label": "all defense",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "6",
+      "trigger_code": "25",
+      "condition_codes": ["27", "131"],
+      "values": [0.30],
+      "show_percentage": true
+    }, {
+      "source_id": "gate-variant",
+      "source_name": "Gate Variant",
+      "modifier_code": "131",
+      "modifier_label": "utility",
+      "op": "BUFFOPERATION_ADD",
+      "target_code": "1",
+      "trigger_code": "118",
+      "condition_codes": ["240"],
+      "values": [1.0],
+      "show_percentage": true
+    }]
+  }
+}"#;
+
 const BURNING_EFFECT_FIXTURE: &str = r#"{
   "build_label": "burning-effect-fixture",
   "hulls": {},
@@ -706,6 +1046,103 @@ const BURNING_EFFECT_FIXTURE: &str = r#"{
       "attributes": {
         "requires_condition": "burning_enemy"
       },
+      "show_percentage": true
+    }]
+  }
+}"#;
+
+const ON_FIRE_EFFECT_FIXTURE: &str = r#"{
+  "build_label": "on-fire-effect-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "below-burning": [{
+      "source_id": "below-burning",
+      "source_name": "Burning",
+      "modifier_code": "0",
+      "modifier_label": "burning",
+      "op": "BUFFOPERATION_ADD",
+      "values": [0.0],
+      "attributes": {"condition": "burning_enemy", "chance": 0.85},
+      "show_percentage": true
+    }],
+    "side-on-fire": [{
+      "source_id": "side-on-fire",
+      "source_name": "On Fire Damage",
+      "modifier_code": "18",
+      "modifier_label": "on fire damage",
+      "op": "BUFFOPERATION_MULTIPLYADD",
+      "values": [0.6],
+      "target_code": "6",
+      "trigger_code": "18",
+      "condition_codes": ["170", "171", "14"],
+      "attributes": {"factionId": "-1", "numRounds": 1, "state": "BATTLEUNITSTATE_ONFIRE"},
+      "show_percentage": true
+    }]
+  }
+}"#;
+
+const STATE_EFFECT_FIXTURE: &str = r#"{
+  "build_label": "state-effect-fixture",
+  "hulls": {},
+  "components": {},
+  "ship_tier_modifiers": {},
+  "client_ship_stat_lookup": {},
+  "officer_core_stat_thresholds": {},
+  "modifier_effects": {
+    "burn-state": [{
+      "source_id": "burn-state",
+      "source_name": "Burn State",
+      "modifier_code": "18",
+      "modifier_label": "burning",
+      "op": "BUFFOPERATION_MULTIPLYADD",
+      "values": [1.0],
+      "target_code": "6",
+      "trigger_code": "18",
+      "condition_codes": ["170", "171", "14"],
+      "attributes": {"factionId": "-1", "numRounds": 1, "percentage": 0.5, "state": "BATTLEUNITSTATE_ONFIRE"},
+      "show_percentage": true
+    }],
+    "breach-state": [{
+      "source_id": "breach-state",
+      "source_name": "Breach State",
+      "modifier_code": "18",
+      "modifier_label": "breached",
+      "op": "BUFFOPERATION_MULTIPLYADD",
+      "values": [1.0],
+      "target_code": "6",
+      "trigger_code": "18",
+      "condition_codes": ["28"],
+      "attributes": {"factionId": "-1", "numRounds": 2, "percentage": 0.4, "state": "BATTLEUNITSTATE_BREACHED"},
+      "show_percentage": true
+    }],
+    "morale-state": [{
+      "source_id": "morale-state",
+      "source_name": "Morale State",
+      "modifier_code": "18",
+      "modifier_label": "morale",
+      "op": "BUFFOPERATION_MULTIPLYADD",
+      "values": [1.0],
+      "target_code": "1",
+      "trigger_code": "18",
+      "condition_codes": ["28"],
+      "attributes": {"factionId": "-1", "numRounds": 2, "percentage": 0.3, "state": "BATTLEUNITSTATE_HIGHMORALE"},
+      "show_percentage": true
+    }],
+    "assimilated-state": [{
+      "source_id": "assimilated-state",
+      "source_name": "Assimilated State",
+      "modifier_code": "18",
+      "modifier_label": "assimilated",
+      "op": "BUFFOPERATION_MULTIPLYADD",
+      "values": [1.0],
+      "target_code": "6",
+      "trigger_code": "18",
+      "condition_codes": ["43"],
+      "attributes": {"factionId": "-1", "numRounds": 4, "percentage": 0.2, "state": "BATTLEUNITSTATE_ASSIMILATED"},
       "show_percentage": true
     }]
   }

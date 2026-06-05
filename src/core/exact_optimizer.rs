@@ -31,6 +31,9 @@ const EXACT_ADVISORY_THRESHOLD_MS: u128 = 15_000;
 pub struct EffectCacheKey {
     modifiers: [u64; 31],
     burning_enemy: u64,
+    breached_enemy: u64,
+    high_morale_enemy: u64,
+    assimilated_enemy: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +80,9 @@ pub fn normalized_effect_cache_key(
     EffectCacheKey {
         modifiers: modifier_totals_cache_key(modifiers),
         burning_enemy: f64_cache_bits(conditions.burning_enemy),
+        breached_enemy: f64_cache_bits(conditions.breached_enemy),
+        high_morale_enemy: f64_cache_bits(conditions.high_morale_enemy),
+        assimilated_enemy: f64_cache_bits(conditions.assimilated_enemy),
     }
 }
 
@@ -142,6 +148,7 @@ pub fn optimize_exact_with_combat(
             request,
             None,
             vec![missing_target],
+            Vec::new(),
             OptimizationAudit {
                 exactness_status: ExactnessStatus::UnavailableMissingInputs,
                 searched_ships: Vec::new(),
@@ -161,7 +168,13 @@ pub fn optimize_exact_with_combat(
     };
 
     let ship_candidates = select_exact_ship_candidates(profile, &target);
-    let pools = exact_role_pools(&profile.owned_officers, request.objective);
+    let mut warnings = Vec::new();
+    let pools = supported_exact_role_pools(
+        combat_catalog,
+        request.objective,
+        &profile.owned_officers,
+        &mut warnings,
+    );
     let searched_ships = ship_candidates
         .iter()
         .map(searched_ship_audit)
@@ -194,7 +207,14 @@ pub fn optimize_exact_with_combat(
     }
     if !missing_inputs.is_empty() {
         audit.exactness_status = ExactnessStatus::UnavailableMissingInputs;
-        return unavailable_report(request, Some(target), missing_inputs, audit, started);
+        return unavailable_report(
+            request,
+            Some(target),
+            missing_inputs,
+            warnings,
+            audit,
+            started,
+        );
     }
 
     let target_ship = match target_combat_ship(combat_catalog, &target) {
@@ -208,6 +228,7 @@ pub fn optimize_exact_with_combat(
                     "target {} is missing combat static data: {error}",
                     target.id
                 )],
+                warnings,
                 audit,
                 started,
             );
@@ -220,7 +241,6 @@ pub fn optimize_exact_with_combat(
         .collect::<BTreeMap<_, _>>();
     let battle_class = projection_battle_class_for_target(&target);
     let mut results = Vec::new();
-    let mut warnings = Vec::new();
     let mut missing_projection_profiles = Vec::new();
 
     for candidate in &ship_candidates {
@@ -255,6 +275,7 @@ pub fn optimize_exact_with_combat(
                     request,
                     Some(target.clone()),
                     vec![format!("unsupported officer effect: {error}")],
+                    warnings,
                     audit,
                     started,
                 );
@@ -268,7 +289,7 @@ pub fn optimize_exact_with_combat(
         if missing.is_empty() {
             missing.push("no exact combat crew candidates could be projected".to_string());
         }
-        return unavailable_report(request, Some(target), missing, audit, started);
+        return unavailable_report(request, Some(target), missing, warnings, audit, started);
     }
 
     finalize_audit(&mut audit, started);
@@ -812,6 +833,7 @@ fn unavailable_report(
     request: OptimizationRequest,
     target: Option<TargetSpec>,
     missing_inputs: Vec<String>,
+    warnings: Vec<String>,
     mut audit: OptimizationAudit,
     started: Instant,
 ) -> OptimizationReport {
@@ -820,7 +842,7 @@ fn unavailable_report(
         request,
         target,
         results: Vec::new(),
-        warnings: Vec::new(),
+        warnings,
         missing_inputs,
         audit: Some(audit),
     }
@@ -898,23 +920,19 @@ fn result_order(left: &OptimizationResult, right: &OptimizationResult) -> Orderi
 }
 
 pub fn exact_role_pools(officers: &[OwnedOfficer], _objective: Objective) -> ExactRolePools {
-    let captain_metadata_available = officers.iter().any(has_captain_slot_metadata);
-    let bridge_metadata_available = officers.iter().any(has_bridge_slot_metadata);
-    let below_deck_metadata_available = officers.iter().any(has_below_deck_slot_metadata);
-
     let mut captains = officers
         .iter()
-        .filter(|officer| !captain_metadata_available || captain_slot_eligible(officer))
+        .filter(|officer| captain_slot_eligible(officer))
         .cloned()
         .collect::<Vec<_>>();
     let mut bridge = officers
         .iter()
-        .filter(|officer| !bridge_metadata_available || bridge_slot_eligible(officer))
+        .filter(|officer| bridge_slot_eligible(officer))
         .cloned()
         .collect::<Vec<_>>();
     let mut below_deck = officers
         .iter()
-        .filter(|officer| !below_deck_metadata_available || below_deck_slot_eligible(officer))
+        .filter(|officer| below_deck_slot_eligible(officer))
         .cloned()
         .collect::<Vec<_>>();
 
@@ -926,6 +944,73 @@ pub fn exact_role_pools(officers: &[OwnedOfficer], _objective: Objective) -> Exa
         captains,
         bridge,
         below_deck,
+    }
+}
+
+fn supported_exact_role_pools(
+    combat_catalog: &CombatStaticCatalog,
+    objective: Objective,
+    officers: &[OwnedOfficer],
+    warnings: &mut Vec<String>,
+) -> ExactRolePools {
+    let mut pools = exact_role_pools(officers, objective);
+    pools.captains = filter_supported_officers(
+        combat_catalog,
+        objective,
+        OfficerRole::Captain,
+        pools.captains,
+        warnings,
+    );
+    pools.bridge = filter_supported_officers(
+        combat_catalog,
+        objective,
+        OfficerRole::Bridge,
+        pools.bridge,
+        warnings,
+    );
+    pools.below_deck = filter_supported_officers(
+        combat_catalog,
+        objective,
+        OfficerRole::BelowDeck,
+        pools.below_deck,
+        warnings,
+    );
+    pools
+}
+
+fn filter_supported_officers(
+    combat_catalog: &CombatStaticCatalog,
+    objective: Objective,
+    role: OfficerRole,
+    officers: Vec<OwnedOfficer>,
+    warnings: &mut Vec<String>,
+) -> Vec<OwnedOfficer> {
+    officers
+        .into_iter()
+        .filter(|officer| {
+            let members = [CrewMemberEffectInput::new(officer, role)];
+            match evaluate_crew_effects(combat_catalog, objective, &members) {
+                Ok(_) => true,
+                Err(error) => {
+                    warnings.push(format!(
+                        "dropping {} officer {} ({}) from exact search: unsupported officer effect: {}",
+                        role_label(role),
+                        officer.display_name,
+                        officer.officer_id,
+                        error
+                    ));
+                    false
+                }
+            }
+        })
+        .collect()
+}
+
+fn role_label(role: OfficerRole) -> &'static str {
+    match role {
+        OfficerRole::Captain => "captain",
+        OfficerRole::Bridge => "bridge",
+        OfficerRole::BelowDeck => "below-deck",
     }
 }
 
@@ -1211,24 +1296,6 @@ fn officer_identity_order(left: &OwnedOfficer, right: &OwnedOfficer) -> Ordering
     left.display_name
         .cmp(&right.display_name)
         .then_with(|| left.officer_id.cmp(&right.officer_id))
-}
-
-fn has_captain_slot_metadata(officer: &OwnedOfficer) -> bool {
-    officer.spec.captain_ability_id.is_some()
-        || officer.spec.captain_ability_pvp_only
-        || officer.spec.captain_ability_non_combat_only
-}
-
-fn has_bridge_slot_metadata(officer: &OwnedOfficer) -> bool {
-    officer.spec.officer_ability_id.is_some()
-        || officer.spec.officer_ability_pvp_only
-        || officer.spec.officer_ability_non_combat_only
-}
-
-fn has_below_deck_slot_metadata(officer: &OwnedOfficer) -> bool {
-    officer.spec.below_deck_ability_id.is_some()
-        || officer.spec.below_deck_ability_pvp_only
-        || officer.spec.below_deck_ability_non_combat_only
 }
 
 fn captain_slot_eligible(officer: &OwnedOfficer) -> bool {
