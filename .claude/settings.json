@@ -1,0 +1,31 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": {
+          "tool_name": "Edit|Write"
+        },
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cargo fmt"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": {
+          "tool_name": "Edit|Write",
+          "file_paths": ["src/static_catalog/*.json"]
+        },
+        "hooks": [
+          {
+            "type": "block",
+            "message": "These are generated artifacts. Rebuild via: cargo run --bin build_static_catalog"
+          }
+        ]
+      }
+    ]
+  }
+}
