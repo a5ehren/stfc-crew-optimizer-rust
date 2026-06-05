@@ -26,7 +26,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1
+      - uses: swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1
       - name: Install Dioxus CLI
         run: cargo install --locked dioxus-cli --version 0.7.9
       - name: Build MSI
@@ -57,7 +57,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1
+      - uses: swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1
       - name: Install Dioxus CLI
         run: cargo install --locked dioxus-cli --version 0.7.9
       - name: Build universal app bundle
