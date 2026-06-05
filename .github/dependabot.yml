@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    labels:
+      - "dependencies"
+      - "rust"
+    assignees:
+      - "ebendler"
     groups:
       cargo-dependencies:
         patterns:
@@ -13,6 +18,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    assignees:
+      - "ebendler"
     groups:
       github-actions-dependencies:
         patterns:
