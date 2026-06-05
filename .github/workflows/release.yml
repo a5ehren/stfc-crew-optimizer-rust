@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  release:
+    types:
+      - published
+
+permissions: {}
+
+jobs:
+  windows-msi:
+    name: Build Windows MSI
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+      - uses: swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1
+      - name: Install Dioxus CLI
+        run: cargo install --locked dioxus-cli --version 0.7.9
+      - name: Build MSI
+        run: dx bundle --platform windows --release
+      - name: Locate MSI
+        id: msi
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Path dist -Recurse -Filter *.msi | Select-Object -First 1
+          if (-not $msi) {
+            throw "No MSI found under dist"
+          }
+          "path=$($msi.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Upload MSI to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.msi.outputs.path }}" --clobber
+
+  macos-universal-app:
+    name: Build macOS universal app
+    runs-on: macos-14
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1
+      - name: Install Dioxus CLI
+        run: cargo install --locked dioxus-cli --version 0.7.9
+      - name: Build universal app bundle
+        run: ./scripts/package-macos-universal-app.sh
+      - name: Locate app zip
+        id: app
+        shell: bash
+        run: |
+          app_zip="$(find dist -type f -name '*.zip' | head -n 1)"
+          if [[ -z "$app_zip" ]]; then
+            echo "No zip found under dist/" >&2
+            exit 1
+          fi
+          echo "path=$app_zip" >> "$GITHUB_OUTPUT"
+      - name: Upload app to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.app.outputs.path }}" --clobber

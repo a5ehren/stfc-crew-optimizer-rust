@@ -19,3 +19,6 @@ short_description = "A local Star Trek Fleet Command crew optimizer."
 long_description = """
 A local Star Trek Fleet Command crew optimizer.
 """
+
+[bundle.macos]
+minimum_system_version = "13.5"

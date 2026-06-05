@@ -30,3 +30,11 @@ unic-langid = { version = "0.9", features = ["macros"] }
 fluent-syntax = "0.12"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
+
+[profile.profiling]
+inherits = "release"
+debug = 1
+strip = "none"
+codegen-units = 1
+lto = false
+incremental = false
