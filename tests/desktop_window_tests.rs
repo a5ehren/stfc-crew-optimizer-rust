@@ -67,10 +67,10 @@ fn app_icon_is_wired_for_runtime_and_bundles() {
     assert!(release_workflow.contains("gh release upload \"${{ github.event.release.tag_name }}\""));
     assert!(ci_workflow.contains("permissions:\n  contents: read"));
     assert!(ci_workflow.contains("actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10"));
-    assert!(ci_workflow.contains("dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9"));
+    assert!(ci_workflow.contains("dtolnay/rust-toolchain@stable"));
     assert!(ci_workflow.contains("swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1"));
     assert!(release_workflow.contains("actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10"));
-    assert!(release_workflow.contains("dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9"));
+    assert!(release_workflow.contains("dtolnay/rust-toolchain@stable"));
     assert!(release_workflow.contains("swatinem/rust-cache@bc2d2e71bd35c5549942babaa51a89c586b981d1"));
     assert!(ci_workflow.contains("cargo fmt --all --check"));
     assert!(ci_workflow.contains("cargo clippy --all-targets --all-features -- -D warnings"));
