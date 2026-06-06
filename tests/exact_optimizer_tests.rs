@@ -1,6 +1,7 @@
 use serde_json::json;
 use stfc_crew_optimizer_rust::core::combat_modifiers::ModifierTotals;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
+use stfc_crew_optimizer_rust::core::crew_effects::ConditionProbabilities;
 use stfc_crew_optimizer_rust::core::exact_optimizer::{
     advisory_threshold_crossed, bridge_combination_count, exact_role_pools,
     normalized_effect_cache_key, optimize_exact_with_combat, select_exact_ship_candidates,
@@ -14,7 +15,6 @@ use stfc_crew_optimizer_rust::core::player_profile::PlayerProfile;
 use stfc_crew_optimizer_rust::core::projection_input::build_projection_sources;
 use stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot;
 use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
-use stfc_crew_optimizer_rust::core::crew_effects::ConditionProbabilities;
 
 #[test]
 fn exact_audit_serializes_stable_status_and_cache_counts() {
@@ -145,6 +145,7 @@ fn below_deck_solver_matches_bruteforce_for_supported_effects() {
     let solved = solve_exact_below_deck(BelowDeckSearchInput {
         combat_catalog: &combat_catalog,
         objective: Objective::KillsPerHull,
+        context: Default::default(),
         ship,
         captain,
         first_bridge: first,
@@ -211,9 +212,8 @@ fn exact_search_returns_one_exact_winner_for_policy_selected_ship() {
 
 #[test]
 fn exact_search_skips_unsupported_officer_effects_and_records_warning() {
-    let mut combat_fixture =
-        serde_json::from_str::<serde_json::Value>(EXACT_SEARCH_COMBAT_FIXTURE)
-            .expect("combat fixture");
+    let mut combat_fixture = serde_json::from_str::<serde_json::Value>(EXACT_SEARCH_COMBAT_FIXTURE)
+        .expect("combat fixture");
     combat_fixture["modifier_effects"]["below-weak"] = json!([
         {
             "source_id":"below-weak",

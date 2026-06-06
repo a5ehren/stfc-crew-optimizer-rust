@@ -15,28 +15,23 @@ fn app_icon_is_wired_for_runtime_and_bundles() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let main_rs =
         std::fs::read_to_string(manifest_dir.join("src/main.rs")).expect("read desktop entrypoint");
-    let cargo_config =
-        std::fs::read_to_string(manifest_dir.join(".cargo/config.toml")).expect("read cargo config");
+    let cargo_config = std::fs::read_to_string(manifest_dir.join(".cargo/config.toml"))
+        .expect("read cargo config");
     let dioxus_toml =
         std::fs::read_to_string(manifest_dir.join("Dioxus.toml")).expect("read Dioxus config");
-    let universal_build_script = std::fs::read_to_string(
-        manifest_dir.join("scripts/build-macos-universal.sh"),
-    )
-    .expect("read macOS universal build script");
-    let universal_app_script = std::fs::read_to_string(
-        manifest_dir.join("scripts/package-macos-universal-app.sh"),
-    )
-    .expect("read macOS universal app packaging script");
-    let ci_workflow =
-        std::fs::read_to_string(manifest_dir.join(".github/workflows/ci.yml")).expect("read CI workflow");
-    let release_workflow = std::fs::read_to_string(
-        manifest_dir.join(".github/workflows/release.yml"),
-    )
-    .expect("read release workflow");
-    let dependabot_config = std::fs::read_to_string(
-        manifest_dir.join(".github/dependabot.yml"),
-    )
-    .expect("read dependabot config");
+    let universal_build_script =
+        std::fs::read_to_string(manifest_dir.join("scripts/build-macos-universal.sh"))
+            .expect("read macOS universal build script");
+    let universal_app_script =
+        std::fs::read_to_string(manifest_dir.join("scripts/package-macos-universal-app.sh"))
+            .expect("read macOS universal app packaging script");
+    let ci_workflow = std::fs::read_to_string(manifest_dir.join(".github/workflows/ci.yml"))
+        .expect("read CI workflow");
+    let release_workflow =
+        std::fs::read_to_string(manifest_dir.join(".github/workflows/release.yml"))
+            .expect("read release workflow");
+    let dependabot_config = std::fs::read_to_string(manifest_dir.join(".github/dependabot.yml"))
+        .expect("read dependabot config");
 
     assert!(manifest_dir.join("assets/app-icon.png").exists());
     assert!(manifest_dir.join("assets/favicon.ico").exists());
@@ -71,7 +66,9 @@ fn app_icon_is_wired_for_runtime_and_bundles() {
     assert!(ci_workflow.contains("swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4"));
     assert!(release_workflow.contains("actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10"));
     assert!(release_workflow.contains("dtolnay/rust-toolchain@stable"));
-    assert!(release_workflow.contains("swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4"));
+    assert!(
+        release_workflow.contains("swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4")
+    );
     assert!(ci_workflow.contains("cargo fmt --all --check"));
     assert!(ci_workflow.contains("cargo clippy --all-targets --all-features -- -D warnings"));
     assert!(ci_workflow.contains("cargo check --all-targets --all-features --locked"));

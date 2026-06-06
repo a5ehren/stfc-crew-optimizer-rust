@@ -188,12 +188,10 @@ fn optimize_target_refreshes_optimizer_log_from_the_optimizer_path() {
     ));
 
     assert!(!report.warnings.is_empty());
-    assert!(
-        report
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("unsupported officer effect"))
-    );
+    assert!(report
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("unsupported officer effect")));
 
     let log_path = dir.path().join("optimizer.log");
     let log = std::fs::read_to_string(&log_path).expect("optimizer log written by optimize_target");

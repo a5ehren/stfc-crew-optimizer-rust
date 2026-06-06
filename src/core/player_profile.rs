@@ -112,12 +112,17 @@ fn resolve_officer(
         return None;
     };
 
+    let rank = field_u32(row, &["rank"]).unwrap_or(1);
+    if rank == 0 {
+        return None;
+    }
+
     Some(OwnedOfficer {
         officer_id,
         display_name: spec.display_name.clone(),
         spec,
         level: field_u32(row, &["level"]).unwrap_or(1),
-        rank: field_u32(row, &["rank"]).unwrap_or(1),
+        rank,
     })
 }
 

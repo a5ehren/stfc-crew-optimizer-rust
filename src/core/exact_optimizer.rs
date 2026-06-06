@@ -7,8 +7,8 @@ use std::{
 use crate::core::combat_modifiers::ModifierTotals;
 use crate::core::combat_static_catalog::{CombatStaticCatalog, CombatStaticShip};
 use crate::core::crew_effects::{
-    evaluate_crew_effects, ConditionProbabilities, CrewEffectState, CrewMemberEffectInput,
-    EffectSupportError, OfficerRole,
+    evaluate_crew_effects, CombatContext, CombatType, ConditionProbabilities, CrewEffectState,
+    CrewMemberEffectInput, EffectSupportError, OfficerRole, ShipClass,
 };
 use crate::core::optimizer::{
     CombatProjection, CrewSet, ExactnessStatus, Objective, OptimizationAudit, OptimizationReport,
@@ -49,10 +49,11 @@ pub struct ExactRolePools {
     pub below_deck: Vec<OwnedOfficer>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct BelowDeckSearchInput<'a> {
     pub combat_catalog: &'a CombatStaticCatalog,
     pub objective: Objective,
+    pub context: CombatContext,
     pub ship: &'a OwnedShip,
     pub captain: &'a OwnedOfficer,
     pub first_bridge: &'a OwnedOfficer,
@@ -487,7 +488,8 @@ fn score_full_candidate(
     audit: &mut OptimizationAudit,
 ) -> Result<Option<OptimizationResult>, EffectSupportError> {
     let members = crew_effect_members(captain, first_bridge, second_bridge, &below_deck);
-    let effects = evaluate_crew_effects(combat_catalog, objective, &members)?;
+    let context = combat_context_for_candidate(target, battle_class, ship);
+    let effects = evaluate_crew_effects(combat_catalog, objective, &members, &context)?;
     let mut crew_modifiers = base_modifiers;
     add_modifier_totals(&mut crew_modifiers, effects.modifiers);
     add_core_stat_threshold_modifiers(
@@ -989,7 +991,7 @@ fn filter_supported_officers(
         .into_iter()
         .filter(|officer| {
             let members = [CrewMemberEffectInput::new(officer, role)];
-            match evaluate_crew_effects(combat_catalog, objective, &members) {
+            match evaluate_crew_effects(combat_catalog, objective, &members, &CombatContext::default()) {
                 Ok(_) => true,
                 Err(error) => {
                     warnings.push(format!(
@@ -1062,8 +1064,12 @@ impl<'a> BelowDeckSearchState<'a> {
                 .map(|officer| CrewMemberEffectInput::new(officer, OfficerRole::BelowDeck)),
         );
 
-        let effects =
-            evaluate_crew_effects(self.input.combat_catalog, self.input.objective, &members)?;
+        let effects = evaluate_crew_effects(
+            self.input.combat_catalog,
+            self.input.objective,
+            &members,
+            &self.input.context,
+        )?;
         Ok(effect_bound_score(self.input.objective, &effects))
     }
 
@@ -1324,4 +1330,56 @@ fn wins_triangle(ship_hull_type: &str, target_hull_type: &str) -> bool {
         ),
         ("battleship", "explorer") | ("explorer", "interceptor") | ("interceptor", "battleship")
     )
+}
+
+fn combat_context_for_candidate(
+    target: &TargetSpec,
+    battle_class: ProjectionBattleClass,
+    ship: &OwnedShip,
+) -> CombatContext {
+    let combat_type = match battle_class {
+        ProjectionBattleClass::WaveDefense => CombatType::WaveDefense,
+        ProjectionBattleClass::Armada => {
+            let name = format!("{} {}", target.family_name, target.display_name).to_lowercase();
+            if name.contains("solo") {
+                CombatType::SoloArmada
+            } else {
+                CombatType::GroupArmada
+            }
+        }
+        ProjectionBattleClass::StandardHostile | ProjectionBattleClass::Other => {
+            // hull_type "armada" can appear when target_class is empty
+            if target.hull_type.trim() == "armada" {
+                let name = format!("{} {}", target.family_name, target.display_name).to_lowercase();
+                if name.contains("solo") {
+                    CombatType::SoloArmada
+                } else {
+                    CombatType::GroupArmada
+                }
+            } else {
+                CombatType::Hostile
+            }
+        }
+    };
+    CombatContext {
+        combat_type,
+        self_ship_class: hull_type_to_ship_class(&ship.spec.hull_type),
+        enemy_ship_class: hull_type_to_ship_class(&target.hull_type),
+        enemy_faction_id: if target.faction_filter_id.is_empty() {
+            None
+        } else {
+            Some(target.faction_filter_id.clone())
+        },
+        is_attacking: true,
+    }
+}
+
+fn hull_type_to_ship_class(hull_type: &str) -> Option<ShipClass> {
+    match hull_type.trim() {
+        "explorer" => Some(ShipClass::Explorer),
+        "interceptor" => Some(ShipClass::Interceptor),
+        "battleship" => Some(ShipClass::Battleship),
+        "survey" => Some(ShipClass::Survey),
+        _ => None,
+    }
 }

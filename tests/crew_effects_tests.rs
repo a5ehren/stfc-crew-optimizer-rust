@@ -48,6 +48,7 @@ fn evaluates_direct_officer_and_ability_modifiers() {
             CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge),
             CrewMemberEffectInput::new(&below, OfficerRole::BelowDeck),
         ],
+        &Default::default(),
     )
     .expect("effects supported");
 
@@ -77,6 +78,7 @@ fn relevant_unknown_modifier_fails_closed() {
         &combat_catalog,
         Objective::StandardLoot,
         &[CrewMemberEffectInput::new(&captain, OfficerRole::Captain)],
+        &Default::default(),
     )
     .expect_err("unknown relevant effect fails");
 
@@ -108,6 +110,7 @@ fn real_catalog_passive_metadata_and_owned_rank_are_supported() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect("ranked passive metadata is supported");
 
@@ -132,6 +135,7 @@ fn known_irrelevant_modifier_codes_are_noops_before_validation() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect("known irrelevant modifier is a no-op");
 
@@ -156,6 +160,7 @@ fn missing_ability_effects_fail_closed() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect_err("missing ability rows fail closed");
 
@@ -185,6 +190,7 @@ fn empty_ability_effect_rows_fail_closed() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect_err("empty ability rows fail closed");
 
@@ -215,6 +221,7 @@ fn ranked_effect_values_fail_closed_for_invalid_rank_inputs() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&rank_zero, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect_err("rank zero is outside ranked values");
 
@@ -244,6 +251,7 @@ fn ranked_effect_values_fail_closed_for_invalid_rank_inputs() {
             &empty_values,
             OfficerRole::Bridge,
         )],
+        &Default::default(),
     )
     .expect_err("empty values are outside ranked values");
 
@@ -287,6 +295,7 @@ fn burning_probability_enables_conditional_bridge_damage_bonus() {
             CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge),
             CrewMemberEffectInput::new(&below, OfficerRole::BelowDeck),
         ],
+        &Default::default(),
     )
     .expect("burning synergy supported");
 
@@ -325,6 +334,7 @@ fn on_fire_condition_state_maps_to_burning_damage_bonus() {
             CrewMemberEffectInput::new(&burner, OfficerRole::BelowDeck),
             CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge),
         ],
+        &Default::default(),
     )
     .expect("on-fire state is supported");
 
@@ -388,6 +398,7 @@ fn state_condition_effects_use_expected_value_for_each_supported_state() {
             CrewMemberEffectInput::new(&officers[2], OfficerRole::Bridge),
             CrewMemberEffectInput::new(&officers[3], OfficerRole::Bridge),
         ],
+        &Default::default(),
     )
     .expect("state effects are supported");
 
@@ -416,6 +427,7 @@ fn noncombat_crew_effects_are_ignored() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect("noncombat effects are ignored");
 
@@ -441,6 +453,7 @@ fn unknown_operation_state_effects_use_the_state_fallback() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect("unknown state operation is supported");
 
@@ -466,6 +479,7 @@ fn numeric_condition_codes_are_supported_for_combat_effects() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect("numeric combat condition codes are supported");
 
@@ -491,6 +505,7 @@ fn numeric_context_combat_gates_support_combat_math_and_ignore_projection_noise(
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bridge, OfficerRole::Bridge)],
+        &Default::default(),
     )
     .expect("numeric combat gates are supported");
 
@@ -521,6 +536,7 @@ fn condition_sources_preserve_fail_closed_validation() {
             &rank_zero,
             OfficerRole::BelowDeck,
         )],
+        &Default::default(),
     )
     .expect_err("condition source rank zero fails closed");
 
@@ -550,6 +566,7 @@ fn condition_sources_preserve_fail_closed_validation() {
             &bad_context,
             OfficerRole::BelowDeck,
         )],
+        &Default::default(),
     )
     .expect_err("condition source context fails closed");
 
@@ -575,6 +592,7 @@ fn condition_sources_preserve_fail_closed_validation() {
         &combat_catalog,
         Objective::KillsPerHull,
         &[CrewMemberEffectInput::new(&bad_op, OfficerRole::BelowDeck)],
+        &Default::default(),
     )
     .expect_err("condition source op fails closed");
 
@@ -608,6 +626,7 @@ fn condition_source_probabilities_default_clamp_and_combine() {
             &default_chance,
             OfficerRole::BelowDeck,
         )],
+        &Default::default(),
     )
     .expect("default chance is supported");
 
@@ -631,6 +650,7 @@ fn condition_source_probabilities_default_clamp_and_combine() {
             &high_chance,
             OfficerRole::BelowDeck,
         )],
+        &Default::default(),
     )
     .expect("clamped chance is supported");
 
@@ -664,6 +684,7 @@ fn condition_source_probabilities_default_clamp_and_combine() {
             CrewMemberEffectInput::new(&first, OfficerRole::BelowDeck),
             CrewMemberEffectInput::new(&second, OfficerRole::BelowDeck),
         ],
+        &Default::default(),
     )
     .expect("independent condition probabilities combine");
 
@@ -1078,7 +1099,7 @@ const ON_FIRE_EFFECT_FIXTURE: &str = r#"{
       "values": [0.6],
       "target_code": "6",
       "trigger_code": "18",
-      "condition_codes": ["170", "171", "14"],
+      "condition_codes": ["27"],
       "attributes": {"factionId": "-1", "numRounds": 1, "state": "BATTLEUNITSTATE_ONFIRE"},
       "show_percentage": true
     }]
@@ -1102,7 +1123,7 @@ const STATE_EFFECT_FIXTURE: &str = r#"{
       "values": [1.0],
       "target_code": "6",
       "trigger_code": "18",
-      "condition_codes": ["170", "171", "14"],
+      "condition_codes": ["27"],
       "attributes": {"factionId": "-1", "numRounds": 1, "percentage": 0.5, "state": "BATTLEUNITSTATE_ONFIRE"},
       "show_percentage": true
     }],
@@ -1115,7 +1136,7 @@ const STATE_EFFECT_FIXTURE: &str = r#"{
       "values": [1.0],
       "target_code": "6",
       "trigger_code": "18",
-      "condition_codes": ["28"],
+      "condition_codes": ["27"],
       "attributes": {"factionId": "-1", "numRounds": 2, "percentage": 0.4, "state": "BATTLEUNITSTATE_BREACHED"},
       "show_percentage": true
     }],
@@ -1128,7 +1149,7 @@ const STATE_EFFECT_FIXTURE: &str = r#"{
       "values": [1.0],
       "target_code": "1",
       "trigger_code": "18",
-      "condition_codes": ["28"],
+      "condition_codes": ["27"],
       "attributes": {"factionId": "-1", "numRounds": 2, "percentage": 0.3, "state": "BATTLEUNITSTATE_HIGHMORALE"},
       "show_percentage": true
     }],
@@ -1141,7 +1162,7 @@ const STATE_EFFECT_FIXTURE: &str = r#"{
       "values": [1.0],
       "target_code": "6",
       "trigger_code": "18",
-      "condition_codes": ["43"],
+      "condition_codes": ["27"],
       "attributes": {"factionId": "-1", "numRounds": 4, "percentage": 0.2, "state": "BATTLEUNITSTATE_ASSIMILATED"},
       "show_percentage": true
     }]

@@ -2,9 +2,7 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": {
-          "tool_name": "Edit|Write"
-        },
+        "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "command",
@@ -15,14 +13,11 @@
     ],
     "PreToolUse": [
       {
-        "matcher": {
-          "tool_name": "Edit|Write",
-          "file_paths": ["src/static_catalog/*.json"]
-        },
+        "matcher": "Edit|Write",
         "hooks": [
           {
-            "type": "block",
-            "message": "These are generated artifacts. Rebuild via: cargo run --bin build_static_catalog"
+            "type": "command",
+            "command": "input=$(cat); echo \"$input\" | python3 -c \"import sys,json; d=json.load(sys.stdin); f=d.get('file_path',''); sys.exit(1 if 'static_catalog' in f and f.endswith('.json') else 0)\" || { echo 'These are generated artifacts. Rebuild via: cargo run --bin build_static_catalog' >&2; exit 1; }"
           }
         ]
       }

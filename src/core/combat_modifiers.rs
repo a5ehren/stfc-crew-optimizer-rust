@@ -262,7 +262,9 @@ pub(crate) fn signed_value_for_operation(op: &str, value: f64) -> Option<f64> {
         "BUFFOPERATION_ADD" | "BUFFOPERATION_MULTIPLYADD" | "BUFFOPERATION_MULTIPLYBASEADD" => {
             Some(value)
         }
-        "BUFFOPERATION_SUB" | "BUFFOPERATION_MULTIPLYSUB" => Some(-value),
+        "BUFFOPERATION_SUB" | "BUFFOPERATION_MULTIPLYSUB" | "BUFFOPERATION_MULTIPLYBASESUB" => {
+            Some(-value)
+        }
         _ => None,
     }
 }

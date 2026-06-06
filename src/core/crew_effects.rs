@@ -16,6 +16,45 @@ pub enum OfficerRole {
     BelowDeck,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CombatType {
+    #[default]
+    Hostile,
+    SoloArmada,
+    GroupArmada,
+    Player,
+    WaveDefense,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShipClass {
+    Explorer,
+    Interceptor,
+    Battleship,
+    Survey,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CombatContext {
+    pub combat_type: CombatType,
+    pub self_ship_class: Option<ShipClass>,
+    pub enemy_ship_class: Option<ShipClass>,
+    pub enemy_faction_id: Option<String>,
+    pub is_attacking: bool,
+}
+
+impl Default for CombatContext {
+    fn default() -> Self {
+        Self {
+            combat_type: CombatType::Hostile,
+            self_ship_class: None,
+            enemy_ship_class: None,
+            enemy_faction_id: None,
+            is_attacking: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CrewMemberEffectInput<'a> {
     pub officer: &'a OwnedOfficer,
@@ -51,13 +90,27 @@ enum EffectConditionKind {
     AssimilatedEnemy,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CrewEffectState {
     pub modifiers: ModifierTotals,
     pub reward: RewardEffectState,
     pub conditions: ConditionProbabilities,
     pub bridge_attack_bonus: f64,
     pub bridge_defense_bonus: f64,
+    pub tal_not_on_bridge: bool,
+}
+
+impl Default for CrewEffectState {
+    fn default() -> Self {
+        Self {
+            modifiers: Default::default(),
+            reward: Default::default(),
+            conditions: Default::default(),
+            bridge_attack_bonus: 0.0,
+            bridge_defense_bonus: 0.0,
+            tal_not_on_bridge: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -77,12 +130,21 @@ pub enum EffectSupportError {
     RankOutsideValues { source_id: String, rank: u32 },
 }
 
+const TAL_OFFICER_ID: &str = "361377304";
+
 pub fn evaluate_crew_effects(
     combat_catalog: &CombatStaticCatalog,
     objective: Objective,
     members: &[CrewMemberEffectInput<'_>],
+    context: &CombatContext,
 ) -> Result<CrewEffectState, EffectSupportError> {
     let mut state = CrewEffectState::default();
+    if members.iter().any(|m| {
+        m.officer.officer_id == TAL_OFFICER_ID
+            && matches!(m.role, OfficerRole::Captain | OfficerRole::Bridge)
+    }) {
+        state.tal_not_on_bridge = false;
+    }
     let mut deferred = Vec::new();
 
     for member in members {
@@ -117,7 +179,7 @@ pub fn evaluate_crew_effects(
     }
 
     for (rank, effect) in deferred {
-        apply_direct_or_conditional_effect(&mut state, objective, rank, effect)?;
+        apply_direct_or_conditional_effect(&mut state, objective, rank, effect, context)?;
     }
 
     Ok(state)
@@ -218,7 +280,11 @@ fn validate_condition_source_effect(
         .get("condition")
         .and_then(serde_json::Value::as_str)
         .is_none()
-        || effect.target_code.as_deref().map(str::trim).is_some_and(|code| !code.is_empty())
+        || effect
+            .target_code
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|code| !code.is_empty())
         || effect
             .trigger_code
             .as_deref()
@@ -234,7 +300,7 @@ fn validate_condition_source_effect(
         .map(|_| ())
         .ok_or_else(|| EffectSupportError::UnsupportedOperation {
             source_id: effect.source_id.clone(),
-        op: effect.op.clone(),
+            op: effect.op.clone(),
         })
 }
 
@@ -269,11 +335,194 @@ fn required_condition_probability(
     }
 }
 
+fn condition_codes_probability(
+    state: &CrewEffectState,
+    context: &CombatContext,
+    effect: &CombatModifierEffect,
+) -> f64 {
+    effect
+        .condition_codes
+        .iter()
+        .map(|code| match code.trim() {
+            // Self ship class (0-3)
+            "0" => ship_class_match(context.self_ship_class, ShipClass::Explorer),
+            "1" => ship_class_match(context.self_ship_class, ShipClass::Interceptor),
+            "2" => ship_class_match(context.self_ship_class, ShipClass::Battleship),
+            "3" => ship_class_match(context.self_ship_class, ShipClass::Survey),
+            // Enemy ship class (4-7)
+            "4" => ship_class_match(context.enemy_ship_class, ShipClass::Explorer),
+            "5" => ship_class_match(context.enemy_ship_class, ShipClass::Interceptor),
+            "6" => ship_class_match(context.enemy_ship_class, ShipClass::Battleship),
+            "7" => ship_class_match(context.enemy_ship_class, ShipClass::Survey),
+            // Defense platform — only applies to station assault, not ship combat
+            "8" => 0.0,
+            // Attacker/defender roles
+            "13" => {
+                if context.is_attacking {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "14" => {
+                if context.is_attacking {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
+            // Faction gate — actual faction in attributes.factionId
+            "17" => faction_gate_probability(context, effect),
+            // Combat type gates
+            "27" => {
+                if matches!(context.combat_type, CombatType::Hostile) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "28" => {
+                if matches!(context.combat_type, CombatType::Player) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            // Condition states on own ship
+            "33" => 0.5, // own ship has morale — unknown without full simulation
+            "34" => 0.0, // own hull breach — rare, assume absent
+            // Condition states on enemy
+            "37" => state.conditions.breached_enemy,
+            "38" => state.conditions.burning_enemy,
+            // Weapon type — unknown at optimization time, use neutral prior
+            "39" | "41" => 0.5,
+            "40" | "42" => 0.5,
+            // Hull health thresholds — unknown without full simulation, use neutral prior
+            "43" => 0.5,
+            "44" => 0.5,
+            "50" => 0.5,
+            // Assimilated enemy
+            "54" => state.conditions.assimilated_enemy,
+            // Armada type gates
+            "129" => {
+                if matches!(
+                    context.combat_type,
+                    CombatType::SoloArmada | CombatType::GroupArmada
+                ) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            // Generic in-combat metadata — no filtering needed
+            "131" | "236" => 1.0,
+            // Not-armada gate (applies to standard hostiles only)
+            "170" => {
+                if matches!(context.combat_type, CombatType::Hostile) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            // Mining — never applies during combat optimization
+            "171" => 0.0,
+            // Cloaked ship — assume uncloaked
+            "179" => 0.0,
+            // Solo vs group armada subtype gates
+            "208" => {
+                if matches!(context.combat_type, CombatType::SoloArmada) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "224" => {
+                if matches!(context.combat_type, CombatType::GroupArmada) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            // Neelix/Nesmith crew restriction: does not apply if Tal is a bridge officer
+            "246" => {
+                if state.tal_not_on_bridge {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            // Enemy has any active state — derive from known state probabilities
+            "247" => {
+                1.0 - (1.0 - state.conditions.burning_enemy)
+                    * (1.0 - state.conditions.breached_enemy)
+                    * (1.0 - state.conditions.assimilated_enemy)
+            }
+            // Wave defense gate
+            "300" => {
+                if matches!(context.combat_type, CombatType::WaveDefense) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            // Unknown codes — assume condition is met to avoid under-scoring
+            _ => 1.0,
+        })
+        .product()
+}
+
+fn ship_class_match(actual: Option<ShipClass>, expected: ShipClass) -> f64 {
+    match actual {
+        Some(class) => {
+            if class == expected {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        None => 1.0, // unknown ship class — don't filter
+    }
+}
+
+fn faction_gate_probability(context: &CombatContext, effect: &CombatModifierEffect) -> f64 {
+    let faction_id = effect
+        .attributes
+        .get("factionId")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("-1");
+    if faction_id == "-1" {
+        return 1.0;
+    }
+    let Some(enemy_faction) = context.enemy_faction_id.as_deref() else {
+        return 1.0; // unknown enemy faction — don't filter
+    };
+    if faction_numeric_id_matches(faction_id, enemy_faction) {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn faction_numeric_id_matches(numeric_id: &str, faction_filter_id: &str) -> bool {
+    matches!(
+        (numeric_id, faction_filter_id),
+        ("2064723306", "federation")
+            | ("4153667145", "klingon")
+            | ("669838839", "romulan")
+            | ("1750120904", "eclipse")
+            | ("2943562711", "borg")
+            | ("3292196998", "suliban")
+            | ("3536012672", "cardassian")
+            | ("2489857622", "swarm")
+    )
+}
+
 fn apply_direct_or_conditional_effect(
     state: &mut CrewEffectState,
     objective: Objective,
     rank: u32,
     effect: &CombatModifierEffect,
+    context: &CombatContext,
 ) -> Result<(), EffectSupportError> {
     if is_supported_noop_modifier(&effect.modifier_code) {
         return Ok(());
@@ -285,8 +534,9 @@ fn apply_direct_or_conditional_effect(
         });
     }
 
-    let raw_value =
-        ranked_effect_value(effect, rank)? * required_condition_probability(state, effect)?;
+    let raw_value = ranked_effect_value(effect, rank)?
+        * required_condition_probability(state, effect)?
+        * condition_codes_probability(state, context, effect);
     let value = signed_value_for_effect_operation(effect, raw_value).ok_or_else(|| {
         EffectSupportError::UnsupportedOperation {
             source_id: effect.source_id.clone(),
@@ -364,13 +614,13 @@ fn effect_condition_kind(
         .and_then(serde_json::Value::as_str)
     {
         return match condition {
-        "burning_enemy" => Ok(Some(EffectConditionKind::BurningEnemy)),
-        "breached_enemy" => Ok(Some(EffectConditionKind::BreachedEnemy)),
-        "high_morale_enemy" => Ok(Some(EffectConditionKind::HighMoraleEnemy)),
-        "assimilated_enemy" => Ok(Some(EffectConditionKind::AssimilatedEnemy)),
-        _ => Err(EffectSupportError::UnsupportedCondition {
-            source_id: effect.source_id.clone(),
-        }),
+            "burning_enemy" => Ok(Some(EffectConditionKind::BurningEnemy)),
+            "breached_enemy" => Ok(Some(EffectConditionKind::BreachedEnemy)),
+            "high_morale_enemy" => Ok(Some(EffectConditionKind::HighMoraleEnemy)),
+            "assimilated_enemy" => Ok(Some(EffectConditionKind::AssimilatedEnemy)),
+            _ => Err(EffectSupportError::UnsupportedCondition {
+                source_id: effect.source_id.clone(),
+            }),
         };
     }
 
@@ -448,8 +698,20 @@ fn is_supported_noop_modifier(modifier_code: &str) -> bool {
 fn is_ignored_noncombat_effect(effect: &CombatModifierEffect) -> bool {
     if matches!(
         effect.modifier_code.trim(),
-        "-4" | "41" | "42" | "43" | "44" | "45" | "46" | "47" | "48" | "49" | "50"
-            | "66" | "67" | "105" | "106"
+        "-4" | "41"
+            | "42"
+            | "43"
+            | "44"
+            | "45"
+            | "46"
+            | "47"
+            | "48"
+            | "49"
+            | "50"
+            | "66"
+            | "67"
+            | "105"
+            | "106"
     ) {
         return true;
     }
