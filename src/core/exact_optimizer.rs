@@ -11,9 +11,9 @@ use crate::core::crew_effects::{
     CrewMemberEffectInput, EffectSupportError, OfficerRole, ShipClass,
 };
 use crate::core::optimizer::{
-    CombatProjection, CrewSet, ExactnessStatus, Objective, OptimizationAudit, OptimizationReport,
-    OptimizationRequest, OptimizationResult, ProjectionCacheAudit, SearchedShipAudit,
-    SearchedShipReason,
+    below_deck_core_priority, CombatProjection, CrewSet, ExactnessStatus, Objective,
+    OptimizationAudit, OptimizationReport, OptimizationRequest, OptimizationResult,
+    ProjectionCacheAudit, SearchedShipAudit, SearchedShipReason,
 };
 use crate::core::player_profile::{OwnedOfficer, OwnedShip, PlayerProfile};
 use crate::core::projection::{
@@ -24,7 +24,8 @@ use crate::core::projection_input::{PlayerShipProfile, ProjectionSources};
 use crate::core::static_catalog::{StaticCatalog, TargetSpec};
 
 const EXACT_MAX_COMBAT_PROJECTION_ROUNDS: u32 = 100;
-const EXACT_BELOW_DECK_SLOTS: usize = 2;
+const EXACT_BELOW_DECK_SLOTS: usize = 0;
+const GREEDY_BELOW_DECK_SLOTS: usize = 2;
 const EXACT_ADVISORY_THRESHOLD_MS: u128 = 15_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -293,6 +294,26 @@ pub fn optimize_exact_with_combat(
         return unavailable_report(request, Some(target), missing, warnings, audit, started);
     }
 
+    if EXACT_BELOW_DECK_SLOTS == 0 {
+        for result in &mut results {
+            let bridge_ids: BTreeSet<&str> =
+                std::iter::once(result.crew.captain.officer_id.as_str())
+                    .chain(result.crew.officers.iter().map(|o| o.officer_id.as_str()))
+                    .collect();
+            let mut below_deck = pools
+                .below_deck
+                .iter()
+                .filter(|o| !bridge_ids.contains(o.officer_id.as_str()))
+                .collect::<Vec<_>>();
+            below_deck.sort_by(|a, b| {
+                below_deck_core_priority(catalog, b, request.objective)
+                    .total_cmp(&below_deck_core_priority(catalog, a, request.objective))
+            });
+            below_deck.truncate(GREEDY_BELOW_DECK_SLOTS);
+            result.crew.below_deck = below_deck.into_iter().cloned().collect();
+        }
+    }
+
     finalize_audit(&mut audit, started);
     OptimizationReport {
         request,
@@ -385,56 +406,86 @@ fn search_ship_crews(
                     first.officer_id.as_str(),
                     second.officer_id.as_str(),
                 ]);
-                let mut candidates = pools
-                    .below_deck
-                    .iter()
-                    .filter(|officer| !bridge_ids.contains(officer.officer_id.as_str()))
-                    .collect::<Vec<_>>();
-                candidates.sort_by(|left, right| officer_identity_order(left, right));
+                if EXACT_BELOW_DECK_SLOTS == 0 {
+                    // Below-deck is filled by strength after the bridge search; score bridge-only.
+                    audit.below_deck_branches_evaluated += 1;
+                    let Some(result) = score_full_candidate(
+                        catalog,
+                        combat_catalog,
+                        objective,
+                        target,
+                        target_ship,
+                        player_profile,
+                        base_modifiers,
+                        battle_class,
+                        ship,
+                        captain,
+                        first,
+                        second,
+                        vec![],
+                        &mut projection_cache,
+                        audit,
+                    )?
+                    else {
+                        continue;
+                    };
+                    if best
+                        .as_ref()
+                        .is_none_or(|best| result_order(&result, best).is_lt())
+                    {
+                        best = Some(result);
+                    }
+                } else {
+                    let mut candidates = pools
+                        .below_deck
+                        .iter()
+                        .filter(|officer| !bridge_ids.contains(officer.officer_id.as_str()))
+                        .collect::<Vec<_>>();
+                    candidates.sort_by(|left, right| officer_identity_order(left, right));
+                    let slots = EXACT_BELOW_DECK_SLOTS.min(candidates.len());
+                    enumerate_projected_below_deck_combinations(
+                        &candidates,
+                        slots,
+                        0,
+                        &mut Vec::new(),
+                        &mut |selected| {
+                            audit.below_deck_branches_evaluated += 1;
+                            let below_deck = selected
+                                .iter()
+                                .map(|officer| (*officer).clone())
+                                .collect::<Vec<_>>();
 
-                let slots = EXACT_BELOW_DECK_SLOTS.min(candidates.len());
-                enumerate_projected_below_deck_combinations(
-                    &candidates,
-                    slots,
-                    0,
-                    &mut Vec::new(),
-                    &mut |selected| {
-                        audit.below_deck_branches_evaluated += 1;
-                        let below_deck = selected
-                            .iter()
-                            .map(|officer| (*officer).clone())
-                            .collect::<Vec<_>>();
+                            let Some(result) = score_full_candidate(
+                                catalog,
+                                combat_catalog,
+                                objective,
+                                target,
+                                target_ship,
+                                player_profile,
+                                base_modifiers,
+                                battle_class,
+                                ship,
+                                captain,
+                                first,
+                                second,
+                                below_deck,
+                                &mut projection_cache,
+                                audit,
+                            )?
+                            else {
+                                return Ok(());
+                            };
 
-                        let Some(result) = score_full_candidate(
-                            catalog,
-                            combat_catalog,
-                            objective,
-                            target,
-                            target_ship,
-                            player_profile,
-                            base_modifiers,
-                            battle_class,
-                            ship,
-                            captain,
-                            first,
-                            second,
-                            below_deck,
-                            &mut projection_cache,
-                            audit,
-                        )?
-                        else {
-                            return Ok(());
-                        };
-
-                        if best
-                            .as_ref()
-                            .is_none_or(|best| result_order(&result, best).is_lt())
-                        {
-                            best = Some(result);
-                        }
-                        Ok(())
-                    },
-                )?;
+                            if best
+                                .as_ref()
+                                .is_none_or(|best| result_order(&result, best).is_lt())
+                            {
+                                best = Some(result);
+                            }
+                            Ok(())
+                        },
+                    )?;
+                }
             }
         }
     }

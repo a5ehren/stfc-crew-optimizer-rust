@@ -1272,7 +1272,7 @@ fn crew_core_stats(
     stats
 }
 
-fn officer_core_multiplier(catalog: &StaticCatalog, officer: &OwnedOfficer) -> f64 {
+pub(crate) fn officer_core_multiplier(catalog: &StaticCatalog, officer: &OwnedOfficer) -> f64 {
     let level = officer.level.max(1);
     let Some((_, multipliers)) = catalog
         .officer_core_stat_multipliers
@@ -1353,7 +1353,7 @@ fn core_stat_key(value: &str) -> Option<&'static str> {
     }
 }
 
-fn below_deck_core_priority(
+pub(crate) fn below_deck_core_priority(
     catalog: &StaticCatalog,
     officer: &OwnedOfficer,
     objective: Objective,
