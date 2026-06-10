@@ -739,6 +739,107 @@ fn crew_effect_members<'a>(
     members
 }
 
+/// Raw projected hull outcomes for one specific crew assignment, used by the synced-input battle
+/// replay audit. Unlike [`combat_projection_for_exact_candidate`], this does NOT bail when the crew
+/// fails to kill the target — the audit needs the projected outcome either way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrewReplayOutcome {
+    pub player_initial_hull: i64,
+    pub player_final_hull: i64,
+    pub target_initial_hull: i64,
+    pub target_final_hull: i64,
+    pub kill_rounds: u32,
+}
+
+/// Projects one specific (ship, captain, two bridge officers, below-deck) crew against a target
+/// using exactly the optimizer's modifier pipeline (research base modifiers + crew ability effects
+/// + officer core-stat thresholds) and the synced-linear forward projection. Inputs are all derived
+/// from synced config — no captured runtime stats.
+#[allow(clippy::too_many_arguments)]
+pub fn replay_named_crew_projection(
+    catalog: &StaticCatalog,
+    combat_catalog: &CombatStaticCatalog,
+    base_modifiers: ModifierTotals,
+    objective: Objective,
+    context: &CombatContext,
+    ship: &OwnedShip,
+    player_static_ship: &CombatStaticShip,
+    captain: &OwnedOfficer,
+    first_bridge: &OwnedOfficer,
+    second_bridge: &OwnedOfficer,
+    below_deck: &[OwnedOfficer],
+    target_static_ship: &CombatStaticShip,
+    battle_class: ProjectionBattleClass,
+    max_rounds: u32,
+) -> Result<CrewReplayOutcome, String> {
+    let members = crew_effect_members(captain, first_bridge, second_bridge, below_deck);
+    let effects = evaluate_crew_effects(combat_catalog, objective, &members, context)
+        .map_err(|error| format!("crew effects unsupported: {error:?}"))?;
+    let mut modifiers = base_modifiers;
+    add_modifier_totals(&mut modifiers, effects.modifiers);
+    add_core_stat_threshold_modifiers(
+        catalog,
+        ship,
+        &mut modifiers,
+        captain,
+        first_bridge,
+        second_bridge,
+        below_deck,
+    );
+
+    let outgoing = project_single_target_with_context(
+        ProjectionRequest {
+            attacker: player_static_ship.clone(),
+            defender: target_static_ship.clone(),
+            attacker_modifiers: modifiers,
+            defender_modifiers: ModifierTotals::default(),
+            max_rounds,
+        },
+        ProjectionContext {
+            battle_class,
+            attacker_side: ProjectionSide::Player,
+            defender_side: ProjectionSide::Hostile,
+        },
+    )
+    .map_err(|error| format!("outgoing projection failed: {error}"))?;
+
+    // The battle lasts until the target dies; if the crew never kills it within max_rounds, the
+    // player takes the full max_rounds of return fire.
+    let kill_rounds = if outgoing.defender_final.hull == 0 {
+        outgoing
+            .rounds
+            .last()
+            .map(|round| round.round)
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        max_rounds
+    };
+    let incoming = project_single_target_with_context(
+        ProjectionRequest {
+            attacker: target_static_ship.clone(),
+            defender: player_static_ship.clone(),
+            attacker_modifiers: ModifierTotals::default(),
+            defender_modifiers: modifiers,
+            max_rounds: kill_rounds,
+        },
+        ProjectionContext {
+            battle_class,
+            attacker_side: ProjectionSide::Hostile,
+            defender_side: ProjectionSide::Player,
+        },
+    )
+    .map_err(|error| format!("incoming projection failed: {error}"))?;
+
+    Ok(CrewReplayOutcome {
+        player_initial_hull: incoming.defender_initial.hull,
+        player_final_hull: incoming.defender_final.hull,
+        target_initial_hull: outgoing.defender_initial.hull,
+        target_final_hull: outgoing.defender_final.hull,
+        kill_rounds,
+    })
+}
+
 fn combat_projection_for_exact_candidate(
     target_ship: &CombatStaticShip,
     player_profile: &PlayerShipProfile,

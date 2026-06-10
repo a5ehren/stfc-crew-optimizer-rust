@@ -1,5 +1,6 @@
 pub mod app_state;
 pub mod battle_projection;
+pub mod battle_replay;
 pub mod buff_summary;
 pub mod combat_mitigation_model;
 pub mod combat_model;

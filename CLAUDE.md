@@ -45,6 +45,15 @@ cargo run --bin audit_battlelogs -- data/latest-sync-snapshot.json
 # compares projected final hull/state to observed. Uses pure static stats + the battle's resolved
 # modifiers — the optimizer's real inputs — so it measures the model end-to-end as actually used.
 cargo run --bin audit_battlelogs -- data/latest-sync-snapshot.json --static-order
+
+# Synced-input replay audit (the canonical model-accuracy test):
+# reconstructs the optimizer's REAL inputs per battle from synced config only — player ship
+# (catalog at tier/level/components), the crew that fought (captain/bridge/below-deck officer
+# id+rank from the battlelog journal), account research modifiers, hostile from target catalog —
+# drives the exact optimizer projection (replay_named_crew_projection) and compares to observed
+# results. Reports win/loss outcome accuracy and hull-LOST (damage-taken) percent error. No
+# captured runtime stats are used. Add --full for per-battle detail.
+cargo run --bin audit_battlelogs -- data/latest-sync-snapshot.json --synced-replay
 ```
 
 The `dx` CLI is the Dioxus tooling: `curl -sSL http://dioxus.dev/install.sh | sh`.
