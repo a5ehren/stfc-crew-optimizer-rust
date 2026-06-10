@@ -32,6 +32,16 @@ pub struct ModifierTotals {
     pub hull_hp_flat: f64,
     /// Flat (BUFFOPERATION_ADD/SUB) shield-HP bonus in absolute shield points. See [`Self::hull_hp_flat`].
     pub shield_hp_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) weapon-damage bonus in absolute damage points, added to the
+    /// weapon's base damage before the `all_damage` percentage multiplier.
+    pub all_damage_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) all-defense rating, added to each defense triangle stat
+    /// (dodge, armor, shield) before the `all_defense` percentage multiplier. Kept out of
+    /// `all_defense` so the synced-linear triangle feature stays percent-only (matching Python).
+    pub all_defense_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) all-piercing rating, added to each offense triangle stat
+    /// (accuracy, armor piercing, shield piercing) before the `all_piercing` percentage multiplier.
+    pub all_piercing_flat: f64,
     pub crit_chance: f64,
     pub crit_modifier: f64,
     pub shield_repair: f64,
@@ -235,8 +245,14 @@ pub(crate) fn add_modifier_total(
     value: f64,
 ) -> bool {
     match modifier_code {
-        "2" => totals.all_damage += value,
-        "18" => totals.all_damage += value,
+        // Flat (ADD/SUB) damage adds absolute weapon-damage points; percentage scales it.
+        "2" | "18" => {
+            if is_flat_operation(op) {
+                totals.all_damage_flat += value;
+            } else {
+                totals.all_damage += value;
+            }
+        }
         "3" => totals.shot_count += value,
         "4" => totals.all_load_speed += value,
         "5" => totals.all_reload_speed += value,
@@ -272,8 +288,23 @@ pub(crate) fn add_modifier_total(
                 totals.hull_hp += value;
             }
         }
-        "73" => totals.all_defense += value,
-        "74" => totals.all_piercing += value,
+        // Flat (ADD/SUB) all-defense/all-piercing add absolute rating to each triangle stat;
+        // percentage scales them. The percentage fields feed the synced-linear triangle feature,
+        // which must stay percent-only to match the model's training-time computation.
+        "73" => {
+            if is_flat_operation(op) {
+                totals.all_defense_flat += value;
+            } else {
+                totals.all_defense += value;
+            }
+        }
+        "74" => {
+            if is_flat_operation(op) {
+                totals.all_piercing_flat += value;
+            } else {
+                totals.all_piercing += value;
+            }
+        }
         "75" => totals.shield_regen_time += value,
         "76" => totals.shield_mitigation += value,
         "88" => totals.wave_defense_damage += value,

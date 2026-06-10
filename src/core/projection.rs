@@ -442,6 +442,10 @@ fn prepare_weapons<'a>(
                     attacker_hyperthermic_decay_applied,
                     observed_critical,
                 );
+            // Flat damage research adds absolute per-shot damage to the weapon base before the
+            // percentage multiplier: (base + flat) * (1 + pct).
+            let minimum_damage = weapon.minimum_damage + attacker_modifiers.all_damage_flat;
+            let maximum_damage = weapon.maximum_damage + attacker_modifiers.all_damage_flat;
             let raw_damage = if let Some(critical) = observed_critical {
                 let effective_crit_modifier =
                     effective_crit_modifier(weapon.crit_modifier, context)?;
@@ -453,8 +457,8 @@ fn prepare_weapons<'a>(
                 };
 
                 weapon_raw_damage_from_stats_with_crit_multiplier(
-                    weapon.minimum_damage,
-                    weapon.maximum_damage,
+                    minimum_damage,
+                    maximum_damage,
                     weapon.shots,
                     crit_multiplier,
                     damage_multiplier,
@@ -462,8 +466,8 @@ fn prepare_weapons<'a>(
                 )?
             } else {
                 weapon_expected_raw_damage_from_stats(
-                    weapon.minimum_damage,
-                    weapon.maximum_damage,
+                    minimum_damage,
+                    maximum_damage,
                     weapon.shots,
                     scaled_stat(weapon.crit_chance, attacker_modifiers.crit_chance)?,
                     effective_crit_modifier(
@@ -768,16 +772,17 @@ fn apply_attacker_modifiers(
         "1",
         modifiers.officer_attack + modifiers.officer_all,
     );
+    // Flat all-piercing rating adds absolute points to each offense stat before the percentage.
     stats.accuracy = scaled_stat(
-        stats.accuracy,
+        stats.accuracy + modifiers.all_piercing_flat,
         modifiers.accuracy + modifiers.all_piercing + attack_core,
     )?;
     stats.armor_piercing = scaled_stat(
-        stats.armor_piercing,
+        stats.armor_piercing + modifiers.all_piercing_flat,
         modifiers.armor_piercing + modifiers.all_piercing + attack_core,
     )?;
     stats.shield_piercing = scaled_stat(
-        stats.shield_piercing,
+        stats.shield_piercing + modifiers.all_piercing_flat,
         modifiers.shield_piercing + modifiers.all_piercing + attack_core,
     )?;
     Ok(stats)
@@ -793,16 +798,17 @@ fn apply_defender_modifiers(
         "2",
         modifiers.officer_defense + modifiers.officer_all,
     );
+    // Flat all-defense rating adds absolute points to each defense stat before the percentage.
     stats.dodge = scaled_stat(
-        stats.dodge,
+        stats.dodge + modifiers.all_defense_flat,
         modifiers.dodge + modifiers.all_defense + defense_core,
     )?;
     stats.armor_plating = scaled_stat(
-        stats.armor_plating,
+        stats.armor_plating + modifiers.all_defense_flat,
         modifiers.armor + modifiers.all_defense + defense_core,
     )?;
     stats.shield_absorption = scaled_stat(
-        stats.shield_absorption,
+        stats.shield_absorption + modifiers.all_defense_flat,
         modifiers.shield + modifiers.all_defense + defense_core,
     )?;
     Ok(stats)
