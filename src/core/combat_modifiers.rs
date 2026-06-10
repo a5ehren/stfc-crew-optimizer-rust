@@ -25,6 +25,13 @@ pub struct ModifierTotals {
     pub shield_bypass: f64,
     pub hull_hp: f64,
     pub shield_hp: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) hull-HP bonus in absolute hull points. Applied to the base
+    /// before the percentage multiplier (`hull_hp`), matching STFC semantics:
+    /// `(base + flat) * (1 + pct)`. Kept separate from `hull_hp` because flat additions must NOT
+    /// be folded into the multiplier.
+    pub hull_hp_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) shield-HP bonus in absolute shield points. See [`Self::hull_hp_flat`].
+    pub shield_hp_flat: f64,
     pub crit_chance: f64,
     pub crit_modifier: f64,
     pub shield_repair: f64,
@@ -205,7 +212,7 @@ fn apply_effect_with_indexing(
         return;
     };
 
-    if !add_modifier_total(totals, &effect.modifier_code, value) {
+    if !add_modifier_total(totals, &effect.modifier_code, &effect.op, value) {
         gaps.push(gap(
             "unsupported_modifier_code",
             &effect.modifier_code,
@@ -214,9 +221,17 @@ fn apply_effect_with_indexing(
     }
 }
 
+/// True for additive operations whose value is an absolute amount in the stat's native units
+/// (e.g. flat hull points), as opposed to multiplicative operations that contribute to a
+/// percentage multiplier.
+pub(crate) fn is_flat_operation(op: &str) -> bool {
+    matches!(op, "BUFFOPERATION_ADD" | "BUFFOPERATION_SUB")
+}
+
 pub(crate) fn add_modifier_total(
     totals: &mut ModifierTotals,
     modifier_code: &str,
+    op: &str,
     value: f64,
 ) -> bool {
     match modifier_code {
@@ -240,8 +255,23 @@ pub(crate) fn add_modifier_total(
         "58" => totals.officer_health += value,
         "59" => totals.officer_all += value,
         "223" => totals.shield_bypass += (-value).max(0.0),
-        "60" => totals.shield_hp += value,
-        "61" => totals.hull_hp += value,
+        // Flat HP research (ADD/SUB) adds absolute points; percentage HP research (MULTIPLY*)
+        // scales the base. They are accumulated separately so combat_state can apply
+        // (base + flat) * (1 + pct). See ModifierTotals::hull_hp_flat.
+        "60" => {
+            if is_flat_operation(op) {
+                totals.shield_hp_flat += value;
+            } else {
+                totals.shield_hp += value;
+            }
+        }
+        "61" => {
+            if is_flat_operation(op) {
+                totals.hull_hp_flat += value;
+            } else {
+                totals.hull_hp += value;
+            }
+        }
         "73" => totals.all_defense += value,
         "74" => totals.all_piercing += value,
         "75" => totals.shield_regen_time += value,

@@ -30,7 +30,7 @@ const EXACT_ADVISORY_THRESHOLD_MS: u128 = 15_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EffectCacheKey {
-    modifiers: [u64; 31],
+    modifiers: [u64; 33],
     burning_enemy: u64,
     breached_enemy: u64,
     high_morale_enemy: u64,
@@ -88,7 +88,7 @@ pub fn normalized_effect_cache_key(
     }
 }
 
-fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
+fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 33] {
     [
         f64_cache_bits(modifiers.all_damage),
         f64_cache_bits(modifiers.shot_count),
@@ -106,6 +106,8 @@ fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
         f64_cache_bits(modifiers.shield_bypass),
         f64_cache_bits(modifiers.hull_hp),
         f64_cache_bits(modifiers.shield_hp),
+        f64_cache_bits(modifiers.hull_hp_flat),
+        f64_cache_bits(modifiers.shield_hp_flat),
         f64_cache_bits(modifiers.crit_chance),
         f64_cache_bits(modifiers.crit_modifier),
         f64_cache_bits(modifiers.shield_repair),
@@ -860,6 +862,8 @@ fn add_modifier_totals(total: &mut ModifierTotals, addend: ModifierTotals) {
     total.shield_bypass += addend.shield_bypass;
     total.hull_hp += addend.hull_hp;
     total.shield_hp += addend.shield_hp;
+    total.hull_hp_flat += addend.hull_hp_flat;
+    total.shield_hp_flat += addend.shield_hp_flat;
     total.crit_chance += addend.crit_chance;
     total.crit_modifier += addend.crit_modifier;
     total.shield_repair += addend.shield_repair;

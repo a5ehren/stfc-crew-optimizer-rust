@@ -548,7 +548,12 @@ fn apply_direct_or_conditional_effect(
         return Ok(());
     }
 
-    if add_modifier_total(&mut state.modifiers, &effect.modifier_code, value) {
+    if add_modifier_total(
+        &mut state.modifiers,
+        &effect.modifier_code,
+        &effect.op,
+        value,
+    ) {
         return Ok(());
     }
 

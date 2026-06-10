@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::core::combat_mitigation_model::predict_synced_standard_mitigation_for_projection;
 use crate::core::combat_model::{
     apply_shield_allocation, checked_round_to_i64, combat_triangle_mitigation, ensure_finite,
     weapon_expected_raw_damage_from_stats, CombatMathError,
@@ -52,12 +53,22 @@ pub enum ProjectionBattleClass {
     Armada,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ProjectionSide {
     Player,
     Hostile,
     #[default]
     Other,
+}
+
+impl ProjectionSide {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProjectionSide::Player => "player",
+            ProjectionSide::Hostile => "hostile",
+            ProjectionSide::Other => "other",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,7 +133,7 @@ pub fn project_single_target_with_context(
 
     let attacker_stats = apply_attacker_modifiers(&request.attacker, request.attacker_modifiers)?;
     let defender_stats = apply_defender_modifiers(&request.defender, request.defender_modifiers)?;
-    let mitigation = combat_triangle_mitigation(
+    let base_mitigation = combat_triangle_mitigation(
         defender_stats.armor_plating,
         defender_stats.shield_absorption,
         defender_stats.dodge,
@@ -131,12 +142,30 @@ pub fn project_single_target_with_context(
         attacker_stats.accuracy,
         request.defender.hull.hull_type,
     );
-    let mitigation = contextual_standard_mitigation(
-        mitigation,
-        &request.attacker.hull.name,
-        &request.defender.hull.name,
-        context,
-    );
+    // Prefer the trained synced-linear mitigation model (matches Python parity);
+    // fall back to the base combat triangle + contextual surface overrides.
+    let mitigation = request
+        .attacker
+        .weapons
+        .first()
+        .and_then(|weapon| {
+            predict_synced_standard_mitigation_for_projection(
+                &request.attacker,
+                &request.defender,
+                weapon,
+                request.attacker_modifiers,
+                request.defender_modifiers,
+                context,
+            )
+        })
+        .unwrap_or_else(|| {
+            contextual_standard_mitigation(
+                base_mitigation,
+                &request.attacker.hull.name,
+                &request.defender.hull.name,
+                context,
+            )
+        });
     let shield_mitigation = effective_shield_mitigation(
         request.defender.base.shield_mitigation,
         request.defender_modifiers,
@@ -351,13 +380,22 @@ fn combat_state(
         "3",
         modifiers.officer_health + modifiers.officer_all,
     );
+    // Flat HP bonuses (BUFFOPERATION_ADD research) add absolute points to the base before the
+    // percentage multiplier, matching STFC: (base + flat) * (1 + pct). Folding flat HP into the
+    // multiplier instead would inflate HP by orders of magnitude.
     Ok(CombatState {
         hull: checked_round_to_i64(
-            scaled_stat(stats.hull_hp, modifiers.hull_hp + health_core)?,
+            scaled_stat(
+                stats.hull_hp + modifiers.hull_hp_flat,
+                modifiers.hull_hp + health_core,
+            )?,
             "hull_hp",
         )?,
         shield: checked_round_to_i64(
-            scaled_stat(stats.shield_hp, modifiers.shield_hp + health_core)?,
+            scaled_stat(
+                stats.shield_hp + modifiers.shield_hp_flat,
+                modifiers.shield_hp + health_core,
+            )?,
             "shield_hp",
         )?,
     })

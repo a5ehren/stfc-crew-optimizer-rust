@@ -16,8 +16,9 @@ use crate::core::combat_observations::{
 };
 use crate::core::combat_static_catalog::{CombatBaseStats, CombatStaticCatalog, CombatStaticShip};
 use crate::core::projection::{
-    project_single_attack_with_context, CombatState, ProjectionAttackRequest,
-    ProjectionBattleClass, ProjectionContext, ProjectionRound, ProjectionSide,
+    project_single_attack_with_context, project_single_target_with_context, CombatState,
+    ProjectionAttackRequest, ProjectionBattleClass, ProjectionContext, ProjectionRequest,
+    ProjectionRound, ProjectionSide,
 };
 use crate::core::raw_snapshot::RawSnapshot;
 
@@ -138,6 +139,185 @@ pub fn project_observation_rows_observed_order(
         by_battle_type,
         battles,
     }
+}
+
+/// Static-order audit: projects each battle with the same forward-projection path the optimizer
+/// uses (`project_single_target_with_context`), which derives its own mitigation from the trained
+/// synced-linear model rather than the observed per-attack overrides.
+///
+/// Ships are fed pure static catalog stats plus the battle's resolved modifiers — exactly the
+/// inputs the optimizer has at runtime. We deliberately do NOT inject captured/observed stats:
+/// this forward path reconstructs buffed stats from `static base × modifiers` itself (both in
+/// `combat_state` for HP and inside the synced model's own triangle builder), so feeding it
+/// already-buffed captured stats would double-count every buff. The trade-off is that the error
+/// here reflects the model end-to-end as actually used (mitigation + stat reconstruction together),
+/// not mitigation in isolation. Final hull/state is compared against observed outcomes using the
+/// same metrics as observed-order.
+pub fn project_observation_rows_static_order(
+    rows: Vec<CombatObservation>,
+    observation_gaps: Vec<String>,
+    catalog: &CombatStaticCatalog,
+) -> BattleProjectionAudit {
+    let mut gaps = observation_gaps.clone();
+    let mut battles = Vec::new();
+
+    for (battle_id, rows) in group_observations_by_battle(&rows) {
+        match project_battle_static_order(&battle_id, &rows, catalog) {
+            Ok(battle) => battles.push(battle),
+            Err(error) => gaps.push(error),
+        }
+    }
+
+    let by_battle_type = aggregate_by_battle_type(&battles);
+    BattleProjectionAudit {
+        mode: "static-order".to_string(),
+        observation_gap_count: observation_gaps.len(),
+        projection_gap_count: gaps.len().saturating_sub(observation_gaps.len()),
+        gaps,
+        summary: aggregate_battles(&battles),
+        by_battle_type,
+        battles,
+    }
+}
+
+fn project_battle_static_order(
+    battle_id: &str,
+    rows: &[CombatObservation],
+    catalog: &CombatStaticCatalog,
+) -> Result<ProjectedBattle, String> {
+    let mut ordered_rows = rows.to_vec();
+    ordered_rows.sort_by_key(|row| (row.battle_round, row.sub_round, row.attack_index));
+    let state_summary = summarize_battle_states(&ordered_rows)
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("battle {battle_id} has no observation rows"))?;
+
+    // Project the number of rounds the battle actually ran, so the comparison is fair.
+    let observed_max_round = ordered_rows
+        .iter()
+        .map(|row| row.battle_round)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let max_rounds = u32::try_from(observed_max_round).unwrap_or(u32::MAX);
+
+    // Each side's final state is the result of the opposing side attacking it. Project once per
+    // distinct directed (attacker -> defender) pair, in first-seen order.
+    let mut seen_pairs = BTreeSet::<(String, String)>::new();
+    let mut projected_final_state = BTreeMap::<String, CombatState>::new();
+    let mut projected_round_count = 0usize;
+
+    for row in &ordered_rows {
+        let pair = (row.attacker_side.clone(), row.defender_side.clone());
+        if !seen_pairs.insert(pair) {
+            continue;
+        }
+
+        let attacker = static_ship_for_observation(&row.attacker, catalog)
+            .map_err(|error| format!("battle {battle_id}: {error}"))?;
+        let defender = static_ship_for_observation(&row.defender, catalog)
+            .map_err(|error| format!("battle {battle_id}: {error}"))?;
+        let context = projection_context(row, &attacker, &defender);
+        let attacker_modifiers = modifiers_for_ship(
+            row,
+            &row.attacker,
+            &row.defender,
+            &row.attacker_side,
+            &row.attacker_log_ship_id,
+            &row.defender_log_ship_id,
+            catalog,
+        )
+        .totals;
+        let defender_modifiers = modifiers_for_ship(
+            row,
+            &row.defender,
+            &row.attacker,
+            &row.defender_side,
+            &row.defender_log_ship_id,
+            &row.attacker_log_ship_id,
+            catalog,
+        )
+        .totals;
+
+        let debug_defender = std::env::var("STFC_DEBUG_STATIC_AUDIT").is_ok().then(|| {
+            (
+                row.defender_side.clone(),
+                defender.hull.id.clone(),
+                defender.base.hull_hp,
+                defender_modifiers.hull_hp,
+            )
+        });
+
+        let report = project_single_target_with_context(
+            ProjectionRequest {
+                attacker,
+                defender,
+                attacker_modifiers,
+                defender_modifiers,
+                max_rounds,
+            },
+            context,
+        )
+        .map_err(|error| format!("battle {battle_id}: {error}"))?;
+
+        if let Some((side, hull_id, base_hull_hp, mod_hull_hp)) = debug_defender {
+            let observed_initial = state_summary
+                .initial_state
+                .get(&side)
+                .copied()
+                .unwrap_or_default();
+            eprintln!(
+                "battle {battle_id} ->{side} hull_id={hull_id} proj_initial_hull={} observed_initial_hull={} base_hull_hp={base_hull_hp} mod_hull_hp={mod_hull_hp} proj_final_hull={} max_rounds={max_rounds}",
+                report.defender_initial.hull,
+                observed_initial.hull,
+                report.defender_final.hull,
+            );
+        }
+        projected_round_count += report.rounds.len();
+        projected_final_state.insert(row.defender_side.clone(), report.defender_final);
+    }
+
+    // Sides that were never attacked take no damage; keep their observed initial state.
+    for (side, initial) in &state_summary.initial_state {
+        projected_final_state
+            .entry(side.clone())
+            .or_insert(*initial);
+    }
+
+    let final_hull_percent_errors = final_hull_percent_errors(
+        &projected_final_state,
+        &state_summary.observed_final_state,
+        &state_summary.initial_state,
+    );
+    let mut final_errors = Vec::new();
+    for (side, observed_state) in &state_summary.observed_final_state {
+        let projected_state = projected_final_state.get(side).copied().unwrap_or_default();
+        final_errors.push((projected_state.shield - observed_state.shield) as f64);
+        final_errors.push((projected_state.hull - observed_state.hull) as f64);
+    }
+    let outcome_match =
+        dead_sides(&projected_final_state) == dead_sides(&state_summary.observed_final_state);
+
+    Ok(ProjectedBattle {
+        battle_id: battle_id.to_string(),
+        battle_type: state_summary.battle_type,
+        attack_count: projected_round_count,
+        observed_attack_count: ordered_rows.len(),
+        initial_state: state_summary.initial_state,
+        projected_final_state,
+        observed_final_state: state_summary.observed_final_state,
+        outcome_match,
+        // Per-attack damage error and weapon-sequence comparison are not meaningful in static order
+        // (there is no 1:1 correspondence to observed attacks); only final-state metrics apply.
+        metrics: ProjectedBattleMetrics {
+            damage_error: MetricSummary::default(),
+            final_state_error: metrics_from_values(&final_errors),
+            final_hull_percent_error: metrics_from_values(&final_hull_percent_errors),
+            weapon_sequence_mismatches: 0,
+            weapon_sequence_mismatch_rate: 0.0,
+        },
+        attacks: Vec::new(),
+    })
 }
 
 fn project_battle(
@@ -1048,7 +1228,7 @@ fn apply_officer_activation_modifiers(
             let Some(value) = signed_value_for_operation(op, activation.value) else {
                 continue;
             };
-            add_modifier_total(totals, modifier_code, value);
+            add_modifier_total(totals, modifier_code, op, value);
             continue;
         }
         let Some(effects) = catalog.modifier_effects.get(&activation.ability_buff_id) else {
@@ -1072,7 +1252,7 @@ fn apply_officer_activation_modifiers(
             let Some(value) = signed_value_for_operation(&effect.op, activation.value) else {
                 continue;
             };
-            add_modifier_total(totals, &effect.modifier_code, value);
+            add_modifier_total(totals, &effect.modifier_code, &effect.op, value);
         }
     }
 }

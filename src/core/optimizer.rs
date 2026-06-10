@@ -178,7 +178,7 @@ struct PreparedCombatContext {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ProjectionCacheKey {
     ship_index: usize,
-    modifiers: [u64; 31],
+    modifiers: [u64; 33],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1188,7 +1188,7 @@ fn crew_combat_modifier_totals(
     modifiers
 }
 
-fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
+fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 33] {
     [
         f64_cache_bits(modifiers.all_damage),
         f64_cache_bits(modifiers.shot_count),
@@ -1206,6 +1206,8 @@ fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
         f64_cache_bits(modifiers.shield_bypass),
         f64_cache_bits(modifiers.hull_hp),
         f64_cache_bits(modifiers.shield_hp),
+        f64_cache_bits(modifiers.hull_hp_flat),
+        f64_cache_bits(modifiers.shield_hp_flat),
         f64_cache_bits(modifiers.crit_chance),
         f64_cache_bits(modifiers.crit_modifier),
         f64_cache_bits(modifiers.shield_repair),

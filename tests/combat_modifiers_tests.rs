@@ -303,6 +303,42 @@ fn applies_subtractive_and_extended_combat_modifiers() {
 }
 
 #[test]
+fn separates_flat_and_percentage_hull_and_shield_hp_modifiers() {
+    // Flat (BUFFOPERATION_ADD) HP research adds absolute hull/shield points, while
+    // percentage (MULTIPLYADD) research scales the base. They must NOT be summed into the same
+    // multiplier — a flat +65000 hull applied as a ×65001 multiplier inflates HP by ~24x.
+    let catalog = catalog_from_effects([
+        ("hull-flat", "61", "BUFFOPERATION_ADD", 65000.0),
+        ("hull-pct", "61", "BUFFOPERATION_MULTIPLYADD", 0.5),
+        ("shield-flat", "60", "BUFFOPERATION_ADD", 1200.0),
+        ("shield-pct", "60", "BUFFOPERATION_MULTIPLYADD", 0.25),
+    ]);
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[
+              {"type":"research","rid":"hull-flat","level":1},
+              {"type":"research","rid":"hull-pct","level":1},
+              {"type":"research","rid":"shield-flat","level":1},
+              {"type":"research","rid":"shield-pct","level":1}
+            ]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    // Percentage (MULTIPLYADD) accumulates into the multiplier fields.
+    assert_eq!(result.totals.hull_hp, 0.5);
+    assert_eq!(result.totals.shield_hp, 0.25);
+    // Flat (ADD) accumulates separately so it can be added to the base before multiplying.
+    assert_eq!(result.totals.hull_hp_flat, 65000.0);
+    assert_eq!(result.totals.shield_hp_flat, 1200.0);
+}
+
+#[test]
 fn applies_officer_stat_modifiers_for_combat_core_stat_thresholds() {
     let catalog = catalog_from_effects([
         ("officer-attack", "56", "BUFFOPERATION_MULTIPLYADD", 20.0),
