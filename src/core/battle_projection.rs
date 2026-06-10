@@ -1354,6 +1354,62 @@ fn apply_static_ship_bonuses_from_source(
     static_damage_bonus_applied
 }
 
+/// Aggregates a ship's self-targeted, combat-start ship-bonus effects into ModifierTotals using
+/// only synced config (`hull.ship_bonus_ids` + catalog `modifier_effects`). This models hostile
+/// special effects in the forward projection — e.g. the Syndicate Reaver's +12,375% damage ship
+/// bonus that makes it hit for tens of millions despite a low nominal attack rating. The returned
+/// totals carry both offense (damage/piercing/isolytic) and defense (all-defense/hull/apex)
+/// modifiers, so the same value is correct whether the ship is the projection's attacker or
+/// defender. Opponent-targeted debuffs are not modeled here.
+pub fn static_ship_bonus_modifiers_for_projection(
+    ship: &CombatStaticShip,
+    level: i64,
+    catalog: &CombatStaticCatalog,
+) -> ModifierTotals {
+    let mut totals = ModifierTotals::default();
+    for bonus_id in &ship.hull.ship_bonus_ids {
+        let Some(effects) = catalog.modifier_effects.get(bonus_id) else {
+            continue;
+        };
+        let applicable = effects
+            .iter()
+            .filter(|effect| {
+                target_code_matches(
+                    effect.target_code.as_deref(),
+                    StaticShipBonusTarget::SelfTarget,
+                ) && trigger_code_matches_combat_start(effect.trigger_code.as_deref())
+                    && static_ship_bonus_conditions_match_static(effect)
+            })
+            .collect::<Vec<_>>();
+        let _gaps = apply_leveled_modifier_effects(applicable, level, &mut totals);
+    }
+    totals
+}
+
+/// Condition check for the synced (no-observation) path: apply when there are no conditions, or
+/// when the only condition is the faction gate (17) with no specific faction required. Faction- or
+/// state-gated effects that need runtime opponent data are conservatively skipped.
+fn static_ship_bonus_conditions_match_static(
+    effect: &crate::core::combat_static_catalog::CombatModifierEffect,
+) -> bool {
+    let condition_codes = effect
+        .condition_codes
+        .iter()
+        .filter_map(|code| code.trim().parse::<i64>().ok())
+        .filter(|code| *code != 0)
+        .collect::<BTreeSet<_>>();
+    if condition_codes.is_empty() {
+        return true;
+    }
+    if !condition_codes.iter().all(|code| *code == 17) {
+        return false;
+    }
+    match effect.attributes.get("factionId").and_then(scalar_string) {
+        Some(faction_id) => faction_id == "-1" || faction_id.is_empty(),
+        None => true,
+    }
+}
+
 fn static_damage_bonus_effect_has_value(
     effect: &crate::core::combat_static_catalog::CombatModifierEffect,
     level: i64,

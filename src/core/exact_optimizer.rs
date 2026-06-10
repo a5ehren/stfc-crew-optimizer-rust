@@ -749,6 +749,9 @@ pub struct CrewReplayOutcome {
     pub target_initial_hull: i64,
     pub target_final_hull: i64,
     pub kill_rounds: u32,
+    /// Diagnostics for the incoming (hostile -> player) projection's first round.
+    pub incoming_mitigation: f64,
+    pub incoming_raw_damage: i64,
 }
 
 /// Projects one specific (ship, captain, two bridge officers, below-deck) crew against a target
@@ -769,6 +772,7 @@ pub fn replay_named_crew_projection(
     second_bridge: &OwnedOfficer,
     below_deck: &[OwnedOfficer],
     target_static_ship: &CombatStaticShip,
+    target_modifiers: ModifierTotals,
     battle_class: ProjectionBattleClass,
     max_rounds: u32,
 ) -> Result<CrewReplayOutcome, String> {
@@ -792,7 +796,7 @@ pub fn replay_named_crew_projection(
             attacker: player_static_ship.clone(),
             defender: target_static_ship.clone(),
             attacker_modifiers: modifiers,
-            defender_modifiers: ModifierTotals::default(),
+            defender_modifiers: target_modifiers,
             max_rounds,
         },
         ProjectionContext {
@@ -819,7 +823,7 @@ pub fn replay_named_crew_projection(
         ProjectionRequest {
             attacker: target_static_ship.clone(),
             defender: player_static_ship.clone(),
-            attacker_modifiers: ModifierTotals::default(),
+            attacker_modifiers: target_modifiers,
             defender_modifiers: modifiers,
             max_rounds: kill_rounds,
         },
@@ -831,12 +835,15 @@ pub fn replay_named_crew_projection(
     )
     .map_err(|error| format!("incoming projection failed: {error}"))?;
 
+    let incoming_first = incoming.rounds.first();
     Ok(CrewReplayOutcome {
         player_initial_hull: incoming.defender_initial.hull,
         player_final_hull: incoming.defender_final.hull,
         target_initial_hull: outgoing.defender_initial.hull,
         target_final_hull: outgoing.defender_final.hull,
         kill_rounds,
+        incoming_mitigation: incoming_first.map(|round| round.mitigation).unwrap_or(0.0),
+        incoming_raw_damage: incoming_first.map(|round| round.raw_damage).unwrap_or(0),
     })
 }
 

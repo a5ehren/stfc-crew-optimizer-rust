@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::core::battle_projection::static_ship_bonus_modifiers_for_projection;
 use crate::core::combat_modifiers::aggregate_supported_modifiers;
 use crate::core::combat_observations::{extract_combat_observations, summarize_battle_states};
 use crate::core::combat_static_catalog::{CombatStaticCatalog, HullType};
@@ -56,7 +57,11 @@ pub struct ReplayedBattle {
     pub observed_player_final_hull: i64,
     pub projected_player_initial_hull: i64,
     pub projected_player_final_hull: i64,
+    pub projected_target_initial_hull: i64,
     pub projected_target_final_hull: i64,
+    pub projected_kill_rounds: u32,
+    pub incoming_mitigation: f64,
+    pub incoming_raw_damage: i64,
     pub observed_player_won: bool,
     pub projected_player_won: bool,
     pub outcome_match: bool,
@@ -204,6 +209,14 @@ pub fn replay_battlelogs_synced(
             is_attacking: player_is_initiator,
         };
 
+        // Model the hostile's special ship-bonus effects (e.g. Syndicate Reaver's huge damage
+        // bonus) from synced config — these are otherwise ignored when the hostile attacks.
+        let target_modifiers = static_ship_bonus_modifiers_for_projection(
+            &target_ship,
+            hostile.level.max(1),
+            combat_catalog,
+        );
+
         let outcome = match replay_named_crew_projection(
             static_catalog,
             combat_catalog,
@@ -217,6 +230,7 @@ pub fn replay_battlelogs_synced(
             &second_bridge,
             &below_deck,
             &target_ship,
+            target_modifiers,
             battle_class,
             PROJECTION_MAX_ROUNDS,
         ) {
@@ -273,7 +287,11 @@ pub fn replay_battlelogs_synced(
             observed_player_final_hull: observed_player_final,
             projected_player_initial_hull: outcome.player_initial_hull,
             projected_player_final_hull: outcome.player_final_hull,
+            projected_target_initial_hull: outcome.target_initial_hull,
             projected_target_final_hull: outcome.target_final_hull,
+            projected_kill_rounds: outcome.kill_rounds,
+            incoming_mitigation: outcome.incoming_mitigation,
+            incoming_raw_damage: outcome.incoming_raw_damage,
             observed_player_won,
             projected_player_won,
             outcome_match,
