@@ -252,6 +252,15 @@ impl AppHandle {
         report
     }
 
+    pub fn player_level(&self) -> Option<u32> {
+        let snapshot = {
+            let guard = self.inner.read().expect("app state lock poisoned");
+            guard.snapshot.clone()
+        };
+        let readiness = build_projection_sources(&snapshot, &self.combat_catalog);
+        readiness.player_ships.first().map(|ship| ship.level as u32)
+    }
+
     pub fn record_optimizer_warnings(&self, warnings: &[String]) {
         let catalog_warnings = warnings
             .iter()
