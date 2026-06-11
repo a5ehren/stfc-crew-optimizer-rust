@@ -752,6 +752,10 @@ pub struct CrewReplayOutcome {
     /// Diagnostics for the incoming (hostile -> player) projection's first round.
     pub incoming_mitigation: f64,
     pub incoming_raw_damage: i64,
+    /// Diagnostics for the outgoing (player -> hostile) projection's first round.
+    pub outgoing_mitigation: f64,
+    /// Total damage the player deals to the hostile in the first projected round.
+    pub outgoing_round1_damage: i64,
 }
 
 /// Projects one specific (ship, captain, two bridge officers, below-deck) crew against a target
@@ -836,6 +840,12 @@ pub fn replay_named_crew_projection(
     .map_err(|error| format!("incoming projection failed: {error}"))?;
 
     let incoming_first = incoming.rounds.first();
+    let outgoing_round1_damage = outgoing
+        .rounds
+        .iter()
+        .take_while(|round| round.round == 1)
+        .map(|round| round.shield_damage + round.hull_damage)
+        .sum();
     Ok(CrewReplayOutcome {
         player_initial_hull: incoming.defender_initial.hull,
         player_final_hull: incoming.defender_final.hull,
@@ -844,6 +854,12 @@ pub fn replay_named_crew_projection(
         kill_rounds,
         incoming_mitigation: incoming_first.map(|round| round.mitigation).unwrap_or(0.0),
         incoming_raw_damage: incoming_first.map(|round| round.raw_damage).unwrap_or(0),
+        outgoing_mitigation: outgoing
+            .rounds
+            .first()
+            .map(|round| round.mitigation)
+            .unwrap_or(0.0),
+        outgoing_round1_damage,
     })
 }
 

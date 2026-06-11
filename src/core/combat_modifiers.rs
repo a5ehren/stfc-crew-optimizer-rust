@@ -76,6 +76,17 @@ pub fn aggregate_supported_modifiers(
     snapshot: &RawSnapshot,
     catalog: &CombatStaticCatalog,
 ) -> ModifierAggregation {
+    aggregate_supported_modifiers_filtered(snapshot, catalog, |_| true)
+}
+
+/// Like [`aggregate_supported_modifiers`] but applies each effect only when `include` returns true.
+/// Used to gate faction/armada/ship-class-conditional research bonuses against a specific target so
+/// they do not all stack onto every hostile (see `crew_effects::modifier_condition_probability`).
+pub fn aggregate_supported_modifiers_filtered(
+    snapshot: &RawSnapshot,
+    catalog: &CombatStaticCatalog,
+    include: impl Fn(&CombatModifierEffect) -> bool,
+) -> ModifierAggregation {
     let mut totals = ModifierTotals::default();
     let mut gaps = Vec::new();
 
@@ -108,6 +119,9 @@ pub fn aggregate_supported_modifiers(
             }
 
             for effect in effects {
+                if !include(effect) {
+                    continue;
+                }
                 apply_effect(effect, level, &mut totals, &mut gaps);
             }
         }

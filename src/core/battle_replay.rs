@@ -14,10 +14,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::battle_projection::static_ship_bonus_modifiers_for_projection;
-use crate::core::combat_modifiers::aggregate_supported_modifiers;
+use crate::core::combat_modifiers::aggregate_supported_modifiers_filtered;
 use crate::core::combat_observations::{extract_combat_observations, summarize_battle_states};
 use crate::core::combat_static_catalog::{CombatStaticCatalog, HullType};
-use crate::core::crew_effects::{CombatContext, CombatType, ShipClass};
+use crate::core::crew_effects::{
+    modifier_condition_probability, CombatContext, CombatType, ShipClass,
+};
 use crate::core::exact_optimizer::replay_named_crew_projection;
 use crate::core::optimizer::Objective;
 use crate::core::player_profile::{OwnedOfficer, OwnedShip};
@@ -62,6 +64,8 @@ pub struct ReplayedBattle {
     pub projected_kill_rounds: u32,
     pub incoming_mitigation: f64,
     pub incoming_raw_damage: i64,
+    pub outgoing_mitigation: f64,
+    pub outgoing_round1_damage: i64,
     pub observed_player_won: bool,
     pub projected_player_won: bool,
     pub outcome_match: bool,
@@ -81,6 +85,7 @@ pub struct BattleReplayAudit {
 
 struct FleetData {
     hull_id: String,
+    faction_id: Option<String>,
     final_hull: f64,
     level: i64,
     officers: Vec<Option<(String, u32, u32)>>, // (officer_id, level, rank), None = empty slot
@@ -98,7 +103,6 @@ pub fn replay_battlelogs_synced(
             .entry(ship.hull_id.clone())
             .or_insert(ship);
     }
-    let base_modifiers = aggregate_supported_modifiers(snapshot, combat_catalog).totals;
 
     let observations = extract_combat_observations(snapshot);
     let mut observed_states = BTreeMap::new();
@@ -205,9 +209,18 @@ pub fn replay_battlelogs_synced(
             combat_type: CombatType::Hostile,
             self_ship_class: ship_class(player_profile.static_ship.hull.hull_type),
             enemy_ship_class: ship_class(target_ship.hull.hull_type),
-            enemy_faction_id: None,
+            enemy_faction_id: hostile.faction_id.clone(),
             is_attacking: player_is_initiator,
         };
+
+        // Resolve the player's research/buff modifiers AGAINST THIS TARGET: faction-, armada-, and
+        // ship-class-conditional bonuses only apply when their gate matches, instead of every
+        // faction's bonus stacking onto every hostile (which inflated outgoing damage ~100x).
+        let base_modifiers =
+            aggregate_supported_modifiers_filtered(snapshot, combat_catalog, |effect| {
+                modifier_condition_probability(&context, effect) > 0.0
+            })
+            .totals;
 
         // Model the hostile's special ship-bonus effects (e.g. Syndicate Reaver's huge damage
         // bonus) from synced config — these are otherwise ignored when the hostile attacks.
@@ -292,6 +305,8 @@ pub fn replay_battlelogs_synced(
             projected_kill_rounds: outcome.kill_rounds,
             incoming_mitigation: outcome.incoming_mitigation,
             incoming_raw_damage: outcome.incoming_raw_damage,
+            outgoing_mitigation: outcome.outgoing_mitigation,
+            outgoing_round1_damage: outcome.outgoing_round1_damage,
             observed_player_won,
             projected_player_won,
             outcome_match,
@@ -360,8 +375,13 @@ fn parse_fleet(value: Option<&Value>) -> Option<FleetData> {
         .and_then(Value::as_array)
         .map(|slots| slots.iter().map(parse_officer_slot).collect())
         .unwrap_or_default();
+    let faction_id = fleet
+        .get("faction_id")
+        .map(value_to_id_string)
+        .filter(|id| !id.is_empty() && id != "-1");
     Some(FleetData {
         hull_id,
+        faction_id,
         final_hull,
         level,
         officers,

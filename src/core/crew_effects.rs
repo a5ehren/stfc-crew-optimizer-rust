@@ -335,6 +335,26 @@ fn required_condition_probability(
     }
 }
 
+/// Probability that a research/buff/ft modifier effect's condition gates are satisfied against a
+/// given combat context (target faction, ship classes, combat type). Used to gate the optimizer's
+/// base-modifier aggregation so faction- and armada-specific bonuses only apply to matching
+/// targets, instead of every bonus stacking onto every hostile. Enemy-state conditions
+/// (burning/breached/assimilated) default to absent for base modifiers.
+pub fn modifier_condition_probability(
+    context: &CombatContext,
+    effect: &CombatModifierEffect,
+) -> f64 {
+    let state = CrewEffectState {
+        modifiers: ModifierTotals::default(),
+        reward: RewardEffectState::default(),
+        conditions: ConditionProbabilities::default(),
+        bridge_attack_bonus: 0.0,
+        bridge_defense_bonus: 0.0,
+        tal_not_on_bridge: false,
+    };
+    condition_codes_probability(&state, context, effect)
+}
+
 fn condition_codes_probability(
     state: &CrewEffectState,
     context: &CombatContext,
