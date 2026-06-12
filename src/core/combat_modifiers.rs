@@ -72,6 +72,46 @@ pub struct RankedModifierSource {
     pub source_type: String,
 }
 
+/// Accumulate `addend` into `total` by summing every field.
+pub fn merge_modifier_totals(total: &mut ModifierTotals, addend: ModifierTotals) {
+    total.all_damage += addend.all_damage;
+    total.all_damage_flat += addend.all_damage_flat;
+    total.shot_count += addend.shot_count;
+    total.all_load_speed += addend.all_load_speed;
+    total.all_reload_speed += addend.all_reload_speed;
+    total.accuracy += addend.accuracy;
+    total.armor_piercing += addend.armor_piercing;
+    total.shield_piercing += addend.shield_piercing;
+    total.dodge += addend.dodge;
+    total.armor += addend.armor;
+    total.shield += addend.shield;
+    total.all_piercing += addend.all_piercing;
+    total.all_defense += addend.all_defense;
+    total.all_defense_flat += addend.all_defense_flat;
+    total.all_piercing_flat += addend.all_piercing_flat;
+    total.shield_mitigation += addend.shield_mitigation;
+    total.shield_bypass += addend.shield_bypass;
+    total.hull_hp += addend.hull_hp;
+    total.hull_hp_flat += addend.hull_hp_flat;
+    total.shield_hp += addend.shield_hp;
+    total.shield_hp_flat += addend.shield_hp_flat;
+    total.crit_chance += addend.crit_chance;
+    total.crit_modifier += addend.crit_modifier;
+    total.officer_attack += addend.officer_attack;
+    total.officer_defense += addend.officer_defense;
+    total.officer_health += addend.officer_health;
+    total.officer_all += addend.officer_all;
+    total.isolytic_damage += addend.isolytic_damage;
+    total.apex_barrier += addend.apex_barrier;
+    total.wave_defense_damage += addend.wave_defense_damage;
+    total.shield_repair += addend.shield_repair;
+    total.hull_repair += addend.hull_repair;
+    total.shield_regen_time += addend.shield_regen_time;
+    total.isolytic_defense += addend.isolytic_defense;
+    total.hyperthermic_stabilizer += addend.hyperthermic_stabilizer;
+    total.hyperthermic_decay += addend.hyperthermic_decay;
+}
+
 pub fn aggregate_supported_modifiers(
     snapshot: &RawSnapshot,
     catalog: &CombatStaticCatalog,

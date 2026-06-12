@@ -494,6 +494,7 @@ fn combat_projection_for_ship(
             battle_class,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .map_err(|error| error.to_string())?;
@@ -521,6 +522,7 @@ fn combat_projection_for_ship(
             battle_class,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .map_err(|error| error.to_string())?;

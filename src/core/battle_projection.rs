@@ -15,6 +15,7 @@ use crate::core::combat_observations::{
     ForbiddenTechActivation,
 };
 use crate::core::combat_static_catalog::{CombatBaseStats, CombatStaticCatalog, CombatStaticShip};
+use crate::core::crew_effects::{modifier_condition_probability, CombatContext};
 use crate::core::projection::{
     project_single_attack_with_context, project_single_target_with_context, CombatState,
     ProjectionAttackRequest, ProjectionBattleClass, ProjectionContext, ProjectionRequest,
@@ -1386,6 +1387,65 @@ pub fn static_ship_bonus_modifiers_for_projection(
     totals
 }
 
+/// Like `static_ship_bonus_modifiers_for_projection` but includes faction-gated effects when the
+/// combat context supplies an enemy faction_id that matches. Use for the player's own ship bonuses
+/// in the replay path where the hostile's faction is known from the battle journal.
+pub fn player_ship_bonus_modifiers_for_replay(
+    ship: &CombatStaticShip,
+    level: i64,
+    catalog: &CombatStaticCatalog,
+    context: &CombatContext,
+) -> ModifierTotals {
+    let mut totals = ModifierTotals::default();
+    for bonus_id in &ship.hull.ship_bonus_ids {
+        let Some(effects) = catalog.modifier_effects.get(bonus_id) else {
+            continue;
+        };
+        let applicable = effects
+            .iter()
+            .filter(|effect| {
+                target_code_matches(
+                    effect.target_code.as_deref(),
+                    StaticShipBonusTarget::SelfTarget,
+                ) && trigger_code_matches_combat_start(effect.trigger_code.as_deref())
+                    && modifier_condition_probability(context, effect) > 0.0
+            })
+            .collect::<Vec<_>>();
+        let _gaps = apply_leveled_modifier_effects(applicable, level, &mut totals);
+    }
+    totals
+}
+
+/// Enemy-targeted debuffs from the player's ship bonuses that apply to the HOSTILE (target_code=6).
+/// These reduce hostile capabilities (e.g. NX-01 reduces Xindi shot_count by 9, neutralising their
+/// massive W6 and heavily reducing W1-W5 fire). Returns ModifierTotals to add to the hostile's
+/// attacker modifiers for the incoming projection.
+pub fn player_ship_enemy_debuffs_for_replay(
+    ship: &CombatStaticShip,
+    level: i64,
+    catalog: &CombatStaticCatalog,
+    context: &CombatContext,
+) -> ModifierTotals {
+    let mut totals = ModifierTotals::default();
+    for bonus_id in &ship.hull.ship_bonus_ids {
+        let Some(effects) = catalog.modifier_effects.get(bonus_id) else {
+            continue;
+        };
+        let applicable = effects
+            .iter()
+            .filter(|effect| {
+                target_code_matches(
+                    effect.target_code.as_deref(),
+                    StaticShipBonusTarget::OpponentTarget,
+                ) && trigger_code_matches_combat_start(effect.trigger_code.as_deref())
+                    && modifier_condition_probability(context, effect) > 0.0
+            })
+            .collect::<Vec<_>>();
+        let _gaps = apply_leveled_modifier_effects(applicable, level, &mut totals);
+    }
+    totals
+}
+
 /// Condition check for the synced (no-observation) path: apply when there are no conditions, or
 /// when the only condition is the faction gate (17) with no specific faction required. Faction- or
 /// state-gated effects that need runtime opponent data are conservatively skipped.
@@ -1576,6 +1636,7 @@ fn projection_context(
         battle_class: battle_class(row, attacker, defender),
         attacker_side: projection_side(&row.attacker_side),
         defender_side: projection_side(&row.defender_side),
+        battle_type: row.battle_type,
     }
 }
 

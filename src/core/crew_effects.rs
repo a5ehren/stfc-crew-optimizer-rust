@@ -524,6 +524,12 @@ fn faction_gate_probability(context: &CombatContext, effect: &CombatModifierEffe
 }
 
 fn faction_numeric_id_matches(numeric_id: &str, faction_filter_id: &str) -> bool {
+    // Direct numeric match (e.g. both sides are "2745774076" for Xindi, "2504833658" for Mirror).
+    // This covers unnamed factions that the journal stores as raw IDs rather than named slugs.
+    if numeric_id == faction_filter_id {
+        return true;
+    }
+    // Named faction slugs used by the optimizer's target-spec faction_filter_id field.
     matches!(
         (numeric_id, faction_filter_id),
         ("2064723306", "federation")

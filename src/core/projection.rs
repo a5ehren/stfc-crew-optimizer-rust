@@ -76,6 +76,11 @@ pub struct ProjectionContext {
     pub battle_class: ProjectionBattleClass,
     pub attacker_side: ProjectionSide,
     pub defender_side: ProjectionSide,
+    /// Raw battle_type from the journal (e.g. 2=standard hostile, 15=event).
+    /// When Some, used by the mitigation model's battle_type indicator instead of a
+    /// battle_class-derived default. Leave None when not known (optimizer path).
+    #[serde(default)]
+    pub battle_type: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -546,7 +551,9 @@ fn weapon_raw_damage_from_stats_with_crit_multiplier(
     }
 
     let shot_count_modifier = checked_round_to_i64(shot_count_modifier, "shot_count_modifier")?;
-    let effective_shots = shots.saturating_add(shot_count_modifier.max(0));
+    // Negative shot_count_modifier (e.g. enemy debuffs like the NX-01 Xindi debuff, -9 shots)
+    // reduces the effective shot count; clamp to 0 so weapons can be fully suppressed.
+    let effective_shots = shots.saturating_add(shot_count_modifier).max(0);
     let base_midpoint = (minimum_damage + maximum_damage) / 2.0;
     let damage_per_shot = base_midpoint / shots as f64;
     checked_round_to_i64(

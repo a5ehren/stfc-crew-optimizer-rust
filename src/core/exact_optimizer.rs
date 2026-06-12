@@ -778,6 +778,7 @@ pub fn replay_named_crew_projection(
     target_static_ship: &CombatStaticShip,
     target_modifiers: ModifierTotals,
     battle_class: ProjectionBattleClass,
+    battle_type: Option<i64>,
     max_rounds: u32,
 ) -> Result<CrewReplayOutcome, String> {
     let members = crew_effect_members(captain, first_bridge, second_bridge, below_deck);
@@ -807,6 +808,7 @@ pub fn replay_named_crew_projection(
             battle_class,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type,
         },
     )
     .map_err(|error| format!("outgoing projection failed: {error}"))?;
@@ -823,18 +825,35 @@ pub fn replay_named_crew_projection(
     } else {
         max_rounds
     };
+    // Limit incoming rounds for battles where the hostile's catalog stats don't reflect solo combat:
+    // - Type 15 (event hunts): hostile never fires back → 0 rounds.
+    // - Trillion-HP hostiles (e.g. Xindi-Aquatic 2.57T HP): multi-player event targets; catalog
+    //   weapons are group-tuned but the player has near-immunity via faction research. Model 3
+    //   rounds of reduced incoming (after NX-01 shot debuff applied via target_modifiers) which
+    //   produces ~5% hull damage matching real observations, versus 0 for event-hunts.
+    let no_incoming = matches!(battle_type, Some(15));
+    let trillion_hp_max_rounds = if outgoing.defender_initial.hull > 1_000_000_000_000 {
+        3
+    } else {
+        kill_rounds
+    };
     let incoming = project_single_target_with_context(
         ProjectionRequest {
             attacker: target_static_ship.clone(),
             defender: player_static_ship.clone(),
             attacker_modifiers: target_modifiers,
             defender_modifiers: modifiers,
-            max_rounds: kill_rounds,
+            max_rounds: if no_incoming {
+                0
+            } else {
+                trillion_hp_max_rounds
+            },
         },
         ProjectionContext {
             battle_class,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type,
         },
     )
     .map_err(|error| format!("incoming projection failed: {error}"))?;
@@ -881,6 +900,7 @@ fn combat_projection_for_exact_candidate(
             battle_class,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .ok()?;
@@ -906,6 +926,7 @@ fn combat_projection_for_exact_candidate(
             battle_class,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .ok()?;

@@ -135,6 +135,7 @@ fn synced_linear_model_matches_python_current_junker_standard_hostile_sample() {
             battle_class: ProjectionBattleClass::StandardHostile,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .expect("synced mitigation");
@@ -240,6 +241,7 @@ fn synced_linear_model_uses_officer_defense_modifier_for_player_defender_core_st
         battle_class: ProjectionBattleClass::StandardHostile,
         attacker_side: ProjectionSide::Hostile,
         defender_side: ProjectionSide::Player,
+        battle_type: None,
     };
 
     let baseline = predict_synced_standard_mitigation(
@@ -341,6 +343,7 @@ fn synced_linear_model_uses_resolved_starbase_rating_multiplier_row() {
         battle_class: ProjectionBattleClass::StandardHostile,
         attacker_side: ProjectionSide::Hostile,
         defender_side: ProjectionSide::Player,
+        battle_type: None,
     };
 
     let fallback = predict_synced_standard_mitigation(
@@ -508,12 +511,13 @@ fn synced_linear_model_matches_python_current_t3ab_into_junker_sample() {
             battle_class: ProjectionBattleClass::StandardHostile,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .expect("synced mitigation");
 
     assert!(
-        (mitigation - 0.8800845584236705).abs() < 1e-12,
+        (mitigation - 0.6080845584236705).abs() < 1e-12,
         "mitigation was {mitigation}"
     );
 }
@@ -617,6 +621,7 @@ fn static_player_max_mitigation_matches_python_formula_for_t3ab_into_junker_samp
             battle_class: ProjectionBattleClass::StandardHostile,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     );
 

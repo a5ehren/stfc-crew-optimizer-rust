@@ -460,6 +460,37 @@ fn hull_type_label(hull_type: HullType) -> &'static str {
     }
 }
 
+fn battle_type_label_for_projection(context: ProjectionContext) -> &'static str {
+    // Only apply the battle_type indicator when the player is attacking (outgoing direction).
+    // The model learned battle_type from individual attack rows; its coefficient averages over
+    // both attack directions. For the incoming direction (hostile attacking player), applying
+    // battle_type=15 (-0.284) would incorrectly reduce player defense, while the game actually
+    // grants near-100% player protection in type-15 event battles.
+    if context.attacker_side != ProjectionSide::Player {
+        return "unknown";
+    }
+    // Use the raw battle_type when available (e.g. from the replay path).
+    // Fall back to a battle_class-derived default to avoid the train/serve "unknown" skew.
+    match context.battle_type {
+        Some(2) => "2",
+        Some(3) => "3",
+        Some(5) => "5",
+        Some(6) => "6",
+        Some(8) => "8",
+        Some(13) => "13",
+        Some(15) => "15",
+        // When battle_type is not set, derive from battle_class so the model's class-level
+        // indicators still apply rather than defaulting to zero-contribution "unknown".
+        None => match context.battle_class {
+            ProjectionBattleClass::StandardHostile => "2",
+            ProjectionBattleClass::WaveDefense => "5",
+            ProjectionBattleClass::Armada => "8",
+            ProjectionBattleClass::Other => "unknown",
+        },
+        _ => "unknown",
+    }
+}
+
 fn python_formula_hull_type(hull_type: HullType) -> HullType {
     // The Python static rows used to train the synced-linear model keep current
     // Interceptor hulls as unknown; Rust infers them from names for catalog
@@ -580,7 +611,11 @@ fn synced_linear_features_for_projection(
         "battle_class",
         battle_class_label(context.battle_class),
     );
-    add_indicator(&mut features, "battle_type", "unknown");
+    add_indicator(
+        &mut features,
+        "battle_type",
+        battle_type_label_for_projection(context),
+    );
     add_indicator(
         &mut features,
         "attacker_side",
@@ -683,6 +718,26 @@ fn static_player_max_buff_triangle_features_for_projection(
         shield_absorption: static_defender.base.shield_absorption,
     };
 
+    // Use client_ship_stat_lookup defense stats for hostile defenders when available.
+    // Component-based stats accumulate raw catalog values that can be anomalously large
+    // (e.g. Mirror Universe L55 Destroyer catalog dodge = 3.54M, client lookup = 76K),
+    // driving the triangle base_prediction toward 1.0 and making the model output
+    // systematically wrong. The client lookup gives level-calibrated stats that better
+    // represent actual in-game combat behavior.
+    if context.defender_side == ProjectionSide::Hostile {
+        if let Some(lookup) = static_defender.client_ship_lookup_base {
+            if lookup.dodge > 0.0 {
+                stats.dodge = lookup.dodge;
+            }
+            if lookup.armor_plating > 0.0 {
+                stats.armor_plating = lookup.armor_plating;
+            }
+            if lookup.shield_absorption > 0.0 {
+                stats.shield_absorption = lookup.shield_absorption;
+            }
+        }
+    }
+
     // Check for client lookup hulls (Franklin 2.0, Vidar 2)
     if context.defender_side == ProjectionSide::Player
         && uses_player_defender_client_lookup(&static_defender.hull.id)
@@ -736,12 +791,10 @@ fn static_player_max_buff_triangle_features_for_projection(
 
 fn apply_player_attacker_triangle_modifiers_for_projection(
     stats: &mut TriangleStats,
-    _static_attacker: &CombatStaticShip,
+    static_attacker: &CombatStaticShip,
     attacker_modifiers: ModifierTotals,
 ) {
     let attack_core = core_stat_threshold_bonus(
-        // We don't have captured fleet stats in projection context
-        // Use just officer modifiers
         attacker_modifiers.officer_attack + attacker_modifiers.officer_all,
     );
     stats.accuracy *=
@@ -750,7 +803,30 @@ fn apply_player_attacker_triangle_modifiers_for_projection(
         1.0 + attacker_modifiers.armor_piercing + attacker_modifiers.all_piercing + attack_core;
     stats.shield_piercing *=
         1.0 + attacker_modifiers.shield_piercing + attacker_modifiers.all_piercing + attack_core;
-    // We don't have offense_rating without CombatObservation
+
+    // The training path boosts shield_piercing by offense_rating × starbase_multiplier. We don't
+    // have the captured offense_rating in a synced-input projection, so we estimate it from weapon
+    // stats via a power-law fit calibrated against 239 observed battles:
+    //   offense_rating ≈ total_weapon_damage^0.8169 × 50.08
+    // The resulting boost (~10.5M at median) dominates base piercing (~19K) by ~566×, driving the
+    // shield mitigation component toward its floor — matching real observed outgoing mitigation.
+    let estimated_offense_rating = estimate_offense_rating_from_weapons(static_attacker);
+    stats.shield_piercing +=
+        estimated_offense_rating * STARBASE_OFFICER_STAT_ALL_RATING_FALLBACK_MULTIPLIER;
+}
+
+fn estimate_offense_rating_from_weapons(ship: &CombatStaticShip) -> f64 {
+    let total_dmg: f64 = ship
+        .weapons
+        .iter()
+        .map(|w| (w.minimum_damage + w.maximum_damage) / 2.0 * w.shots.max(1.0))
+        .sum();
+    if total_dmg <= 0.0 {
+        return 0.0;
+    }
+    // Fit: log(offense_rating) = 0.8169 * log(total_weapon_dmg) + 3.9136
+    // Equivalent: offense_rating ≈ total_dmg^0.8169 * exp(3.9136) ≈ total_dmg^0.8169 * 50.08
+    total_dmg.powf(0.8169) * 50.08
 }
 
 fn apply_player_defender_triangle_modifiers_for_projection(
