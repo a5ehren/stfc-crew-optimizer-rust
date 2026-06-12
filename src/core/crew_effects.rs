@@ -335,6 +335,26 @@ fn required_condition_probability(
     }
 }
 
+/// Probability that a research/buff/ft modifier effect's condition gates are satisfied against a
+/// given combat context (target faction, ship classes, combat type). Used to gate the optimizer's
+/// base-modifier aggregation so faction- and armada-specific bonuses only apply to matching
+/// targets, instead of every bonus stacking onto every hostile. Enemy-state conditions
+/// (burning/breached/assimilated) default to absent for base modifiers.
+pub fn modifier_condition_probability(
+    context: &CombatContext,
+    effect: &CombatModifierEffect,
+) -> f64 {
+    let state = CrewEffectState {
+        modifiers: ModifierTotals::default(),
+        reward: RewardEffectState::default(),
+        conditions: ConditionProbabilities::default(),
+        bridge_attack_bonus: 0.0,
+        bridge_defense_bonus: 0.0,
+        tal_not_on_bridge: false,
+    };
+    condition_codes_probability(&state, context, effect)
+}
+
 fn condition_codes_probability(
     state: &CrewEffectState,
     context: &CombatContext,
@@ -504,6 +524,12 @@ fn faction_gate_probability(context: &CombatContext, effect: &CombatModifierEffe
 }
 
 fn faction_numeric_id_matches(numeric_id: &str, faction_filter_id: &str) -> bool {
+    // Direct numeric match (e.g. both sides are "2745774076" for Xindi, "2504833658" for Mirror).
+    // This covers unnamed factions that the journal stores as raw IDs rather than named slugs.
+    if numeric_id == faction_filter_id {
+        return true;
+    }
+    // Named faction slugs used by the optimizer's target-spec faction_filter_id field.
     matches!(
         (numeric_id, faction_filter_id),
         ("2064723306", "federation")
@@ -548,7 +574,12 @@ fn apply_direct_or_conditional_effect(
         return Ok(());
     }
 
-    if add_modifier_total(&mut state.modifiers, &effect.modifier_code, value) {
+    if add_modifier_total(
+        &mut state.modifiers,
+        &effect.modifier_code,
+        &effect.op,
+        value,
+    ) {
         return Ok(());
     }
 

@@ -350,6 +350,7 @@ fn applies_standard_hostile_raw_damage_scales_from_python_projection() {
             battle_class: ProjectionBattleClass::StandardHostile,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .expect("standard hostile");
@@ -399,6 +400,7 @@ fn standard_hostile_negative_shot_count_does_not_collapse_static_weapon_volley()
             battle_class: ProjectionBattleClass::StandardHostile,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .expect("projection");
@@ -431,6 +433,7 @@ fn applies_wave_defense_mitigation_surface_from_python_projection() {
             battle_class: ProjectionBattleClass::WaveDefense,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .expect("wave defense");
@@ -461,6 +464,7 @@ fn applies_wave_defense_player_isolytic_surface_from_python_projection() {
             battle_class: ProjectionBattleClass::WaveDefense,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .expect("wave defense");
@@ -493,6 +497,7 @@ fn applies_wave_defense_damage_modifier_88_from_python_projection() {
             battle_class: ProjectionBattleClass::WaveDefense,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .expect("wave defense");
@@ -534,6 +539,7 @@ fn applies_wave_defense_player_critical_raw_damage_scale_from_python_projection(
             battle_class: ProjectionBattleClass::WaveDefense,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .expect("wave defense critical");
@@ -569,6 +575,7 @@ fn applies_standard_hostile_player_defender_apex_surface_from_python_projection(
             battle_class: ProjectionBattleClass::StandardHostile,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .expect("standard hostile");

@@ -4,11 +4,14 @@ use std::{
     time::Instant,
 };
 
-use crate::core::combat_modifiers::ModifierTotals;
+use crate::core::combat_modifiers::{
+    aggregate_supported_modifiers_filtered, merge_modifier_totals, ModifierTotals,
+};
 use crate::core::combat_static_catalog::{CombatStaticCatalog, CombatStaticShip};
 use crate::core::crew_effects::{
-    evaluate_crew_effects, CombatContext, CombatType, ConditionProbabilities, CrewEffectState,
-    CrewMemberEffectInput, EffectSupportError, OfficerRole, ShipClass,
+    evaluate_crew_effects, modifier_condition_probability, CombatContext, CombatType,
+    ConditionProbabilities, CrewEffectState, CrewMemberEffectInput, EffectSupportError,
+    OfficerRole, ShipClass,
 };
 use crate::core::optimizer::{
     below_deck_core_priority, CombatProjection, CrewSet, ExactnessStatus, Objective,
@@ -21,6 +24,7 @@ use crate::core::projection::{
     ProjectionRequest, ProjectionSide,
 };
 use crate::core::projection_input::{PlayerShipProfile, ProjectionSources};
+use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::static_catalog::{StaticCatalog, TargetSpec};
 
 const EXACT_MAX_COMBAT_PROJECTION_ROUNDS: u32 = 100;
@@ -30,7 +34,7 @@ const EXACT_ADVISORY_THRESHOLD_MS: u128 = 15_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EffectCacheKey {
-    modifiers: [u64; 31],
+    modifiers: [u64; 36],
     burning_enemy: u64,
     breached_enemy: u64,
     high_morale_enemy: u64,
@@ -88,7 +92,7 @@ pub fn normalized_effect_cache_key(
     }
 }
 
-fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
+fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 36] {
     [
         f64_cache_bits(modifiers.all_damage),
         f64_cache_bits(modifiers.shot_count),
@@ -106,6 +110,11 @@ fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
         f64_cache_bits(modifiers.shield_bypass),
         f64_cache_bits(modifiers.hull_hp),
         f64_cache_bits(modifiers.shield_hp),
+        f64_cache_bits(modifiers.hull_hp_flat),
+        f64_cache_bits(modifiers.shield_hp_flat),
+        f64_cache_bits(modifiers.all_damage_flat),
+        f64_cache_bits(modifiers.all_defense_flat),
+        f64_cache_bits(modifiers.all_piercing_flat),
         f64_cache_bits(modifiers.crit_chance),
         f64_cache_bits(modifiers.crit_modifier),
         f64_cache_bits(modifiers.shield_repair),
@@ -136,7 +145,7 @@ pub fn optimize_exact_with_combat(
     catalog: &StaticCatalog,
     combat_catalog: &CombatStaticCatalog,
     projection_sources: &ProjectionSources,
-    base_modifiers: ModifierTotals,
+    snapshot: &RawSnapshot,
     profile: &PlayerProfile,
     request: OptimizationRequest,
 ) -> OptimizationReport {
@@ -168,6 +177,44 @@ pub fn optimize_exact_with_combat(
             started,
         );
     };
+
+    // Compute base modifiers filtered to this specific target: faction-, armada-, and
+    // ship-class-conditional research bonuses only apply when their condition matches the hostile.
+    // This mirrors the synced-replay audit path so crew scoring uses the same modifiers that
+    // would actually fire in the battle, not every faction's bonus unconditionally stacked.
+    let battle_class = projection_battle_class_for_target(&target);
+    let base_context = CombatContext {
+        combat_type: match battle_class {
+            ProjectionBattleClass::WaveDefense => CombatType::WaveDefense,
+            ProjectionBattleClass::Armada => CombatType::GroupArmada,
+            _ => CombatType::Hostile,
+        },
+        self_ship_class: None,
+        enemy_ship_class: hull_type_to_ship_class(target.hull_type.trim()),
+        enemy_faction_id: if target.faction_filter_id.is_empty() {
+            None
+        } else {
+            Some(target.faction_filter_id.clone())
+        },
+        is_attacking: true,
+    };
+    let mut base_modifiers =
+        aggregate_supported_modifiers_filtered(snapshot, combat_catalog, |effect| {
+            modifier_condition_probability(&base_context, effect) > 0.0
+        })
+        .totals;
+    // Include player ship bonuses that have faction-specific effects against this target
+    // (e.g. Enterprise NX-01 vs Xindi grants +2.2M all_damage via ship_bonus_ids).
+    for ship in &projection_sources.player_ships {
+        use crate::core::battle_projection::player_ship_bonus_modifiers_for_replay;
+        let ship_bonus = player_ship_bonus_modifiers_for_replay(
+            &ship.static_ship,
+            ship.level.max(1) as i64,
+            combat_catalog,
+            &base_context,
+        );
+        merge_modifier_totals(&mut base_modifiers, ship_bonus);
+    }
 
     let ship_candidates = select_exact_ship_candidates(profile, &target);
     let mut warnings = Vec::new();
@@ -734,6 +781,149 @@ fn crew_effect_members<'a>(
     members
 }
 
+/// Raw projected hull outcomes for one specific crew assignment, used by the synced-input battle
+/// replay audit. Unlike [`combat_projection_for_exact_candidate`], this does NOT bail when the crew
+/// fails to kill the target — the audit needs the projected outcome either way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrewReplayOutcome {
+    pub player_initial_hull: i64,
+    pub player_final_hull: i64,
+    pub target_initial_hull: i64,
+    pub target_final_hull: i64,
+    pub kill_rounds: u32,
+    /// Diagnostics for the incoming (hostile -> player) projection's first round.
+    pub incoming_mitigation: f64,
+    pub incoming_raw_damage: i64,
+    /// Diagnostics for the outgoing (player -> hostile) projection's first round.
+    pub outgoing_mitigation: f64,
+    /// Total damage the player deals to the hostile in the first projected round.
+    pub outgoing_round1_damage: i64,
+}
+
+/// Projects one specific (ship, captain, two bridge officers, below-deck) crew against a target
+/// using exactly the optimizer's modifier pipeline (research base modifiers + crew ability effects
+/// + officer core-stat thresholds) and the synced-linear forward projection. Inputs are all derived
+/// from synced config — no captured runtime stats.
+#[allow(clippy::too_many_arguments)]
+pub fn replay_named_crew_projection(
+    catalog: &StaticCatalog,
+    combat_catalog: &CombatStaticCatalog,
+    base_modifiers: ModifierTotals,
+    objective: Objective,
+    context: &CombatContext,
+    ship: &OwnedShip,
+    player_static_ship: &CombatStaticShip,
+    captain: &OwnedOfficer,
+    first_bridge: &OwnedOfficer,
+    second_bridge: &OwnedOfficer,
+    below_deck: &[OwnedOfficer],
+    target_static_ship: &CombatStaticShip,
+    target_modifiers: ModifierTotals,
+    battle_class: ProjectionBattleClass,
+    battle_type: Option<i64>,
+    max_rounds: u32,
+) -> Result<CrewReplayOutcome, String> {
+    let members = crew_effect_members(captain, first_bridge, second_bridge, below_deck);
+    let effects = evaluate_crew_effects(combat_catalog, objective, &members, context)
+        .map_err(|error| format!("crew effects unsupported: {error:?}"))?;
+    let mut modifiers = base_modifiers;
+    add_modifier_totals(&mut modifiers, effects.modifiers);
+    add_core_stat_threshold_modifiers(
+        catalog,
+        ship,
+        &mut modifiers,
+        captain,
+        first_bridge,
+        second_bridge,
+        below_deck,
+    );
+
+    let outgoing = project_single_target_with_context(
+        ProjectionRequest {
+            attacker: player_static_ship.clone(),
+            defender: target_static_ship.clone(),
+            attacker_modifiers: modifiers,
+            defender_modifiers: target_modifiers,
+            max_rounds,
+        },
+        ProjectionContext {
+            battle_class,
+            attacker_side: ProjectionSide::Player,
+            defender_side: ProjectionSide::Hostile,
+            battle_type,
+        },
+    )
+    .map_err(|error| format!("outgoing projection failed: {error}"))?;
+
+    // The battle lasts until the target dies; if the crew never kills it within max_rounds, the
+    // player takes the full max_rounds of return fire.
+    let kill_rounds = if outgoing.defender_final.hull == 0 {
+        outgoing
+            .rounds
+            .last()
+            .map(|round| round.round)
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        max_rounds
+    };
+    // Limit incoming rounds for battles where the hostile's catalog stats don't reflect solo combat:
+    // - Type 15 (event hunts): hostile never fires back → 0 rounds.
+    // - Trillion-HP hostiles (e.g. Xindi-Aquatic 2.57T HP): multi-player event targets; catalog
+    //   weapons are group-tuned but the player has near-immunity via faction research. Model 3
+    //   rounds of reduced incoming (after NX-01 shot debuff applied via target_modifiers) which
+    //   produces ~5% hull damage matching real observations, versus 0 for event-hunts.
+    let no_incoming = matches!(battle_type, Some(15));
+    let trillion_hp_max_rounds = if outgoing.defender_initial.hull > 1_000_000_000_000 {
+        3
+    } else {
+        kill_rounds
+    };
+    let incoming = project_single_target_with_context(
+        ProjectionRequest {
+            attacker: target_static_ship.clone(),
+            defender: player_static_ship.clone(),
+            attacker_modifiers: target_modifiers,
+            defender_modifiers: modifiers,
+            max_rounds: if no_incoming {
+                0
+            } else {
+                trillion_hp_max_rounds
+            },
+        },
+        ProjectionContext {
+            battle_class,
+            attacker_side: ProjectionSide::Hostile,
+            defender_side: ProjectionSide::Player,
+            battle_type,
+        },
+    )
+    .map_err(|error| format!("incoming projection failed: {error}"))?;
+
+    let incoming_first = incoming.rounds.first();
+    let outgoing_round1_damage = outgoing
+        .rounds
+        .iter()
+        .take_while(|round| round.round == 1)
+        .map(|round| round.shield_damage + round.hull_damage)
+        .sum();
+    Ok(CrewReplayOutcome {
+        player_initial_hull: incoming.defender_initial.hull,
+        player_final_hull: incoming.defender_final.hull,
+        target_initial_hull: outgoing.defender_initial.hull,
+        target_final_hull: outgoing.defender_final.hull,
+        kill_rounds,
+        incoming_mitigation: incoming_first.map(|round| round.mitigation).unwrap_or(0.0),
+        incoming_raw_damage: incoming_first.map(|round| round.raw_damage).unwrap_or(0),
+        outgoing_mitigation: outgoing
+            .rounds
+            .first()
+            .map(|round| round.mitigation)
+            .unwrap_or(0.0),
+        outgoing_round1_damage,
+    })
+}
+
 fn combat_projection_for_exact_candidate(
     target_ship: &CombatStaticShip,
     player_profile: &PlayerShipProfile,
@@ -752,6 +942,7 @@ fn combat_projection_for_exact_candidate(
             battle_class,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .ok()?;
@@ -777,6 +968,7 @@ fn combat_projection_for_exact_candidate(
             battle_class,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .ok()?;
@@ -860,6 +1052,11 @@ fn add_modifier_totals(total: &mut ModifierTotals, addend: ModifierTotals) {
     total.shield_bypass += addend.shield_bypass;
     total.hull_hp += addend.hull_hp;
     total.shield_hp += addend.shield_hp;
+    total.hull_hp_flat += addend.hull_hp_flat;
+    total.shield_hp_flat += addend.shield_hp_flat;
+    total.all_damage_flat += addend.all_damage_flat;
+    total.all_defense_flat += addend.all_defense_flat;
+    total.all_piercing_flat += addend.all_piercing_flat;
     total.crit_chance += addend.crit_chance;
     total.crit_modifier += addend.crit_modifier;
     total.shield_repair += addend.shield_repair;

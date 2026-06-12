@@ -160,6 +160,7 @@ pub fn Dashboard() -> Element {
             })
             .or_else(|| family.levels.first().map(|level| level.target_id.clone()))
     });
+    let player_level = app.player_level();
     let report = selected_id.as_ref().map(|target_id| {
         app.optimize_target(OptimizationRequest::new(target_id.clone(), objective()))
     });
@@ -237,6 +238,7 @@ pub fn Dashboard() -> Element {
                             selected_target_id: selected_id,
                             objective: objective(),
                             report,
+                            player_level,
                             on_query: move |value: String| {
                                 target_query.set(value);
                                 selected_family_id_signal.set(None);
@@ -569,6 +571,7 @@ fn OptimizerPanel(
     selected_target_id: Option<String>,
     objective: Objective,
     report: Option<OptimizationReport>,
+    player_level: Option<u32>,
     on_query: EventHandler<String>,
     on_faction_filter: EventHandler<String>,
     on_type_filter: EventHandler<String>,
@@ -630,6 +633,7 @@ fn OptimizerPanel(
                         family,
                         selected_target_id,
                         on_select_target,
+                        player_level,
                     }
                 }
             }
@@ -796,9 +800,50 @@ fn TargetLevelSelector(
     family: TargetFamily,
     selected_target_id: Option<String>,
     on_select_target: EventHandler<String>,
+    player_level: Option<u32>,
 ) -> Element {
-    let selected =
-        selected_target_id.or_else(|| family.levels.first().map(|level| level.target_id.clone()));
+    // Algorithm to pick initial level choice:
+    // 1. If exact match to player level -> pick that, done
+    // 2. If max_hostile_level is less than player level -> pick that, done
+    // 3. If min_hostile_level is greater than player level -> pick that, done
+    // 4. If player level falls in the range but no exact match, pick next level UP from player level (usually +1)
+    let selected = selected_target_id.or_else(|| {
+        player_level
+            .and_then(|pl| {
+                let levels = &family.levels;
+                if levels.is_empty() {
+                    return None;
+                }
+                // Find exact match
+                if let Some(level) = levels.iter().find(|l| l.level == pl) {
+                    return Some(level.target_id.clone());
+                }
+                // Find min and max hostile levels
+                let min_level = levels.iter().map(|l| l.level).min().unwrap_or(0);
+                let max_level = levels.iter().map(|l| l.level).max().unwrap_or(0);
+                // If max_hostile_level < player_level -> pick max
+                if max_level < pl {
+                    return levels
+                        .iter()
+                        .find(|l| l.level == max_level)
+                        .map(|l| l.target_id.clone());
+                }
+                // If min_hostile_level > player_level -> pick min
+                if min_level > pl {
+                    return levels
+                        .iter()
+                        .find(|l| l.level == min_level)
+                        .map(|l| l.target_id.clone());
+                }
+                // Player level falls in range but no exact match -> pick next level UP
+                levels
+                    .iter()
+                    .filter(|l| l.level > pl)
+                    .min_by_key(|l| l.level)
+                    .map(|l| l.target_id.clone())
+            })
+            .or_else(|| family.levels.first().map(|level| level.target_id.clone()))
+    });
     let label = translator.text(TextKey::HostileLevel).to_string();
     let family_name = game_text.target_family_name(&family);
     let level_options = family

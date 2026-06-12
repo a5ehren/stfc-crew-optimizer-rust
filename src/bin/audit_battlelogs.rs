@@ -3,12 +3,16 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use serde_json::json;
-use stfc_crew_optimizer_rust::core::battle_projection::project_observation_rows_observed_order;
+use stfc_crew_optimizer_rust::core::battle_projection::{
+    project_observation_rows_observed_order, project_observation_rows_static_order,
+};
+use stfc_crew_optimizer_rust::core::battle_replay::replay_battlelogs_synced;
 use stfc_crew_optimizer_rust::core::combat_observations::{
     apply_python_observation_overlays, extract_combat_observations, summarize_battle_states,
 };
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::snapshot_store::load_snapshot;
+use stfc_crew_optimizer_rust::core::static_catalog::StaticCatalog;
 
 #[derive(Debug, Default, Serialize)]
 struct BattleTypeAggregate {
@@ -27,12 +31,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let snapshot_path = PathBuf::from(&args[0]);
     let mut include_full_projection = false;
+    let mut static_order = false;
+    let mut synced_replay = false;
     let mut overlay_path = None::<PathBuf>;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
             "--full" => {
                 include_full_projection = true;
+                index += 1;
+            }
+            "--static-order" => {
+                static_order = true;
+                index += 1;
+            }
+            "--synced-replay" => {
+                synced_replay = true;
                 index += 1;
             }
             "--overlay-jsonl" => {
@@ -44,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ => {
                 return Err(
-                    "usage: audit_battlelogs <latest-sync-snapshot.json> [--overlay-jsonl <observations.jsonl>] [--full]"
+                    "usage: audit_battlelogs <latest-sync-snapshot.json> [--overlay-jsonl <observations.jsonl>] [--static-order] [--full]"
                         .into(),
                 );
             }
@@ -52,6 +66,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let snapshot = load_snapshot(&snapshot_path)?;
     let catalog = CombatStaticCatalog::embedded()?;
+
+    // Synced-input replay: reconstruct the optimizer's real inputs per battle from synced config
+    // and compare projected player hull / win-loss to observed results.
+    if synced_replay {
+        let static_catalog = StaticCatalog::embedded()?;
+        let mut replay = replay_battlelogs_synced(&snapshot, &static_catalog, &catalog);
+        if !include_full_projection {
+            replay.battles.clear();
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "snapshot_path": snapshot_path,
+                "replay": replay,
+            }))?
+        );
+        return Ok(());
+    }
+
     let battlelog_count = snapshot.rows("battlelog").len();
     let mut export = extract_combat_observations(&snapshot);
     let overlay_applied_count = if let Some(path) = &overlay_path {
@@ -61,8 +94,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         0
     };
     let summaries = summarize_battle_states(&export.rows);
-    let projection =
-        project_observation_rows_observed_order(export.rows.clone(), export.gaps.clone(), &catalog);
+    let projection = if static_order {
+        project_observation_rows_static_order(export.rows.clone(), export.gaps.clone(), &catalog)
+    } else {
+        project_observation_rows_observed_order(export.rows.clone(), export.gaps.clone(), &catalog)
+    };
     let mut gaps = BTreeMap::<String, usize>::new();
     for gap in &export.gaps {
         *gaps.entry(gap.clone()).or_default() += 1;

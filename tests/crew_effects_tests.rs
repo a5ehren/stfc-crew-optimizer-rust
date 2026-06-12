@@ -55,7 +55,10 @@ fn evaluates_direct_officer_and_ability_modifiers() {
     assert_close(state.reward.standard_loot, 0.60);
     assert_close(state.reward.chest_loot, 0.40);
     assert_eq!(state.modifiers.isolytic_damage, 0.15);
-    assert_eq!(state.modifiers.hull_hp, 0.25);
+    // below-hull uses BUFFOPERATION_ADD (flat), so it lands in hull_hp_flat (absolute points),
+    // not the percentage multiplier hull_hp.
+    assert_eq!(state.modifiers.hull_hp, 0.0);
+    assert_eq!(state.modifiers.hull_hp_flat, 0.25);
     assert_eq!(state.bridge_attack_bonus, 0.25);
     assert_eq!(state.bridge_defense_bonus, 0.13);
 }
@@ -792,7 +795,7 @@ const COMBAT_EFFECT_FIXTURE: &str = r#"{
       "source_name": "Ranked Passive",
       "modifier_code": "2",
       "modifier_label": "all damage",
-      "op": "BUFFOPERATION_ADD",
+      "op": "BUFFOPERATION_MULTIPLYADD",
       "target_code": "1",
       "trigger_code": "24",
       "values": [0.10, 0.25],
@@ -903,7 +906,7 @@ const NUMERIC_CONDITION_EFFECT_FIXTURE: &str = r#"{
       "source_name": "Numeric Condition",
       "modifier_code": "2",
       "modifier_label": "all damage",
-      "op": "BUFFOPERATION_ADD",
+      "op": "BUFFOPERATION_MULTIPLYADD",
       "target_code": "1",
       "trigger_code": "25",
       "condition_codes": ["27", "131", "240"],
@@ -937,7 +940,7 @@ const COMBAT_GATE_VARIANT_FIXTURE: &str = r#"{
       "source_name": "Gate Variant",
       "modifier_code": "73",
       "modifier_label": "all defense",
-      "op": "BUFFOPERATION_ADD",
+      "op": "BUFFOPERATION_MULTIPLYADD",
       "target_code": "6",
       "trigger_code": "25",
       "condition_codes": ["27", "131"],
@@ -1062,7 +1065,7 @@ const BURNING_EFFECT_FIXTURE: &str = r#"{
       "source_name": "Burning Damage",
       "modifier_code": "2",
       "modifier_label": "all damage",
-      "op": "BUFFOPERATION_ADD",
+      "op": "BUFFOPERATION_MULTIPLYADD",
       "values": [0.50],
       "attributes": {
         "requires_condition": "burning_enemy"

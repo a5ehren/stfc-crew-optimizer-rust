@@ -303,6 +303,84 @@ fn applies_subtractive_and_extended_combat_modifiers() {
 }
 
 #[test]
+fn separates_flat_and_percentage_hull_and_shield_hp_modifiers() {
+    // Flat (BUFFOPERATION_ADD) HP research adds absolute hull/shield points, while
+    // percentage (MULTIPLYADD) research scales the base. They must NOT be summed into the same
+    // multiplier — a flat +65000 hull applied as a ×65001 multiplier inflates HP by ~24x.
+    let catalog = catalog_from_effects([
+        ("hull-flat", "61", "BUFFOPERATION_ADD", 65000.0),
+        ("hull-pct", "61", "BUFFOPERATION_MULTIPLYADD", 0.5),
+        ("shield-flat", "60", "BUFFOPERATION_ADD", 1200.0),
+        ("shield-pct", "60", "BUFFOPERATION_MULTIPLYADD", 0.25),
+    ]);
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[
+              {"type":"research","rid":"hull-flat","level":1},
+              {"type":"research","rid":"hull-pct","level":1},
+              {"type":"research","rid":"shield-flat","level":1},
+              {"type":"research","rid":"shield-pct","level":1}
+            ]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    // Percentage (MULTIPLYADD) accumulates into the multiplier fields.
+    assert_eq!(result.totals.hull_hp, 0.5);
+    assert_eq!(result.totals.shield_hp, 0.25);
+    // Flat (ADD) accumulates separately so it can be added to the base before multiplying.
+    assert_eq!(result.totals.hull_hp_flat, 65000.0);
+    assert_eq!(result.totals.shield_hp_flat, 1200.0);
+}
+
+#[test]
+fn separates_flat_and_percentage_damage_defense_and_piercing_modifiers() {
+    // all_damage (2), all_defense (73), all_piercing (74) also have flat (ADD, absolute rating)
+    // and percentage (MULTIPLYADD) research. Keeping the percentage fields flat-free is what makes
+    // the synced-linear triangle feature match Python's training-time computation.
+    let catalog = catalog_from_effects([
+        ("dmg-flat", "2", "BUFFOPERATION_ADD", 40000.0),
+        ("dmg-pct", "2", "BUFFOPERATION_MULTIPLYADD", 0.3),
+        ("def-flat", "73", "BUFFOPERATION_ADD", 112500.0),
+        ("def-pct", "73", "BUFFOPERATION_MULTIPLYADD", 0.4),
+        ("pierce-flat", "74", "BUFFOPERATION_ADD", 45000.0),
+        ("pierce-pct", "74", "BUFFOPERATION_MULTIPLYADD", 0.2),
+    ]);
+    let mut snapshot = RawSnapshot::default();
+    snapshot.apply_batch(
+        &parse_sync_body(
+            br#"[
+              {"type":"research","rid":"dmg-flat","level":1},
+              {"type":"research","rid":"dmg-pct","level":1},
+              {"type":"research","rid":"def-flat","level":1},
+              {"type":"research","rid":"def-pct","level":1},
+              {"type":"research","rid":"pierce-flat","level":1},
+              {"type":"research","rid":"pierce-pct","level":1}
+            ]"#,
+        )
+        .unwrap(),
+        None,
+    );
+
+    let result = aggregate_supported_modifiers(&snapshot, &catalog);
+
+    assert!(result.gaps.is_empty());
+    // Percentage fields stay flat-free (this is what the synced-linear triangle feature consumes).
+    assert_eq!(result.totals.all_damage, 0.3);
+    assert_eq!(result.totals.all_defense, 0.4);
+    assert_eq!(result.totals.all_piercing, 0.2);
+    // Flat rating accumulates separately.
+    assert_eq!(result.totals.all_damage_flat, 40000.0);
+    assert_eq!(result.totals.all_defense_flat, 112500.0);
+    assert_eq!(result.totals.all_piercing_flat, 45000.0);
+}
+
+#[test]
 fn applies_officer_stat_modifiers_for_combat_core_stat_thresholds() {
     let catalog = catalog_from_effects([
         ("officer-attack", "56", "BUFFOPERATION_MULTIPLYADD", 20.0),

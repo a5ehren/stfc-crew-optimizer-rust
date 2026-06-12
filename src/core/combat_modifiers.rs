@@ -25,6 +25,23 @@ pub struct ModifierTotals {
     pub shield_bypass: f64,
     pub hull_hp: f64,
     pub shield_hp: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) hull-HP bonus in absolute hull points. Applied to the base
+    /// before the percentage multiplier (`hull_hp`), matching STFC semantics:
+    /// `(base + flat) * (1 + pct)`. Kept separate from `hull_hp` because flat additions must NOT
+    /// be folded into the multiplier.
+    pub hull_hp_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) shield-HP bonus in absolute shield points. See [`Self::hull_hp_flat`].
+    pub shield_hp_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) weapon-damage bonus in absolute damage points, added to the
+    /// weapon's base damage before the `all_damage` percentage multiplier.
+    pub all_damage_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) all-defense rating, added to each defense triangle stat
+    /// (dodge, armor, shield) before the `all_defense` percentage multiplier. Kept out of
+    /// `all_defense` so the synced-linear triangle feature stays percent-only (matching Python).
+    pub all_defense_flat: f64,
+    /// Flat (BUFFOPERATION_ADD/SUB) all-piercing rating, added to each offense triangle stat
+    /// (accuracy, armor piercing, shield piercing) before the `all_piercing` percentage multiplier.
+    pub all_piercing_flat: f64,
     pub crit_chance: f64,
     pub crit_modifier: f64,
     pub shield_repair: f64,
@@ -55,9 +72,60 @@ pub struct RankedModifierSource {
     pub source_type: String,
 }
 
+/// Accumulate `addend` into `total` by summing every field.
+pub fn merge_modifier_totals(total: &mut ModifierTotals, addend: ModifierTotals) {
+    total.all_damage += addend.all_damage;
+    total.all_damage_flat += addend.all_damage_flat;
+    total.shot_count += addend.shot_count;
+    total.all_load_speed += addend.all_load_speed;
+    total.all_reload_speed += addend.all_reload_speed;
+    total.accuracy += addend.accuracy;
+    total.armor_piercing += addend.armor_piercing;
+    total.shield_piercing += addend.shield_piercing;
+    total.dodge += addend.dodge;
+    total.armor += addend.armor;
+    total.shield += addend.shield;
+    total.all_piercing += addend.all_piercing;
+    total.all_defense += addend.all_defense;
+    total.all_defense_flat += addend.all_defense_flat;
+    total.all_piercing_flat += addend.all_piercing_flat;
+    total.shield_mitigation += addend.shield_mitigation;
+    total.shield_bypass += addend.shield_bypass;
+    total.hull_hp += addend.hull_hp;
+    total.hull_hp_flat += addend.hull_hp_flat;
+    total.shield_hp += addend.shield_hp;
+    total.shield_hp_flat += addend.shield_hp_flat;
+    total.crit_chance += addend.crit_chance;
+    total.crit_modifier += addend.crit_modifier;
+    total.officer_attack += addend.officer_attack;
+    total.officer_defense += addend.officer_defense;
+    total.officer_health += addend.officer_health;
+    total.officer_all += addend.officer_all;
+    total.isolytic_damage += addend.isolytic_damage;
+    total.apex_barrier += addend.apex_barrier;
+    total.wave_defense_damage += addend.wave_defense_damage;
+    total.shield_repair += addend.shield_repair;
+    total.hull_repair += addend.hull_repair;
+    total.shield_regen_time += addend.shield_regen_time;
+    total.isolytic_defense += addend.isolytic_defense;
+    total.hyperthermic_stabilizer += addend.hyperthermic_stabilizer;
+    total.hyperthermic_decay += addend.hyperthermic_decay;
+}
+
 pub fn aggregate_supported_modifiers(
     snapshot: &RawSnapshot,
     catalog: &CombatStaticCatalog,
+) -> ModifierAggregation {
+    aggregate_supported_modifiers_filtered(snapshot, catalog, |_| true)
+}
+
+/// Like [`aggregate_supported_modifiers`] but applies each effect only when `include` returns true.
+/// Used to gate faction/armada/ship-class-conditional research bonuses against a specific target so
+/// they do not all stack onto every hostile (see `crew_effects::modifier_condition_probability`).
+pub fn aggregate_supported_modifiers_filtered(
+    snapshot: &RawSnapshot,
+    catalog: &CombatStaticCatalog,
+    include: impl Fn(&CombatModifierEffect) -> bool,
 ) -> ModifierAggregation {
     let mut totals = ModifierTotals::default();
     let mut gaps = Vec::new();
@@ -91,6 +159,9 @@ pub fn aggregate_supported_modifiers(
             }
 
             for effect in effects {
+                if !include(effect) {
+                    continue;
+                }
                 apply_effect(effect, level, &mut totals, &mut gaps);
             }
         }
@@ -205,7 +276,7 @@ fn apply_effect_with_indexing(
         return;
     };
 
-    if !add_modifier_total(totals, &effect.modifier_code, value) {
+    if !add_modifier_total(totals, &effect.modifier_code, &effect.op, value) {
         gaps.push(gap(
             "unsupported_modifier_code",
             &effect.modifier_code,
@@ -214,14 +285,28 @@ fn apply_effect_with_indexing(
     }
 }
 
+/// True for additive operations whose value is an absolute amount in the stat's native units
+/// (e.g. flat hull points), as opposed to multiplicative operations that contribute to a
+/// percentage multiplier.
+pub(crate) fn is_flat_operation(op: &str) -> bool {
+    matches!(op, "BUFFOPERATION_ADD" | "BUFFOPERATION_SUB")
+}
+
 pub(crate) fn add_modifier_total(
     totals: &mut ModifierTotals,
     modifier_code: &str,
+    op: &str,
     value: f64,
 ) -> bool {
     match modifier_code {
-        "2" => totals.all_damage += value,
-        "18" => totals.all_damage += value,
+        // Flat (ADD/SUB) damage adds absolute weapon-damage points; percentage scales it.
+        "2" | "18" => {
+            if is_flat_operation(op) {
+                totals.all_damage_flat += value;
+            } else {
+                totals.all_damage += value;
+            }
+        }
         "3" => totals.shot_count += value,
         "4" => totals.all_load_speed += value,
         "5" => totals.all_reload_speed += value,
@@ -240,10 +325,40 @@ pub(crate) fn add_modifier_total(
         "58" => totals.officer_health += value,
         "59" => totals.officer_all += value,
         "223" => totals.shield_bypass += (-value).max(0.0),
-        "60" => totals.shield_hp += value,
-        "61" => totals.hull_hp += value,
-        "73" => totals.all_defense += value,
-        "74" => totals.all_piercing += value,
+        // Flat HP research (ADD/SUB) adds absolute points; percentage HP research (MULTIPLY*)
+        // scales the base. They are accumulated separately so combat_state can apply
+        // (base + flat) * (1 + pct). See ModifierTotals::hull_hp_flat.
+        "60" => {
+            if is_flat_operation(op) {
+                totals.shield_hp_flat += value;
+            } else {
+                totals.shield_hp += value;
+            }
+        }
+        "61" => {
+            if is_flat_operation(op) {
+                totals.hull_hp_flat += value;
+            } else {
+                totals.hull_hp += value;
+            }
+        }
+        // Flat (ADD/SUB) all-defense/all-piercing add absolute rating to each triangle stat;
+        // percentage scales them. The percentage fields feed the synced-linear triangle feature,
+        // which must stay percent-only to match the model's training-time computation.
+        "73" => {
+            if is_flat_operation(op) {
+                totals.all_defense_flat += value;
+            } else {
+                totals.all_defense += value;
+            }
+        }
+        "74" => {
+            if is_flat_operation(op) {
+                totals.all_piercing_flat += value;
+            } else {
+                totals.all_piercing += value;
+            }
+        }
         "75" => totals.shield_regen_time += value,
         "76" => totals.shield_mitigation += value,
         "88" => totals.wave_defense_damage += value,

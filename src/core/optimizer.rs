@@ -178,7 +178,7 @@ struct PreparedCombatContext {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ProjectionCacheKey {
     ship_index: usize,
-    modifiers: [u64; 31],
+    modifiers: [u64; 36],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -207,7 +207,7 @@ pub fn optimize_with_combat(
     catalog: &StaticCatalog,
     combat_catalog: &CombatStaticCatalog,
     projection_sources: &ProjectionSources,
-    modifier_totals: ModifierTotals,
+    snapshot: &crate::core::raw_snapshot::RawSnapshot,
     profile: &PlayerProfile,
     request: OptimizationRequest,
 ) -> OptimizationReport {
@@ -215,7 +215,7 @@ pub fn optimize_with_combat(
         catalog,
         combat_catalog,
         projection_sources,
-        modifier_totals,
+        snapshot,
         profile,
         request,
     )
@@ -494,6 +494,7 @@ fn combat_projection_for_ship(
             battle_class,
             attacker_side: ProjectionSide::Player,
             defender_side: ProjectionSide::Hostile,
+            battle_type: None,
         },
     )
     .map_err(|error| error.to_string())?;
@@ -521,6 +522,7 @@ fn combat_projection_for_ship(
             battle_class,
             attacker_side: ProjectionSide::Hostile,
             defender_side: ProjectionSide::Player,
+            battle_type: None,
         },
     )
     .map_err(|error| error.to_string())?;
@@ -1188,7 +1190,7 @@ fn crew_combat_modifier_totals(
     modifiers
 }
 
-fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
+fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 36] {
     [
         f64_cache_bits(modifiers.all_damage),
         f64_cache_bits(modifiers.shot_count),
@@ -1206,6 +1208,11 @@ fn modifier_totals_cache_key(modifiers: ModifierTotals) -> [u64; 31] {
         f64_cache_bits(modifiers.shield_bypass),
         f64_cache_bits(modifiers.hull_hp),
         f64_cache_bits(modifiers.shield_hp),
+        f64_cache_bits(modifiers.hull_hp_flat),
+        f64_cache_bits(modifiers.shield_hp_flat),
+        f64_cache_bits(modifiers.all_damage_flat),
+        f64_cache_bits(modifiers.all_defense_flat),
+        f64_cache_bits(modifiers.all_piercing_flat),
         f64_cache_bits(modifiers.crit_chance),
         f64_cache_bits(modifiers.crit_modifier),
         f64_cache_bits(modifiers.shield_repair),

@@ -37,8 +37,23 @@ cargo run --bin build_static_catalog -- <decoded-static-dir> src/static_catalog/
 # Offline optimizer debugging (reads a snapshot JSON directly)
 cargo run --bin optimize_snapshot -- data/latest-sync-snapshot.json <target-id> [objective]
 
-# Audit battle logs from a snapshot
+# Audit battle logs from a snapshot (observed-order: replays each captured attack)
 cargo run --bin audit_battlelogs -- data/latest-sync-snapshot.json
+
+# Audit using the optimizer's forward-projection path instead (static-order):
+# runs project_single_target_with_context (synced-linear mitigation) over each battle and
+# compares projected final hull/state to observed. Uses pure static stats + the battle's resolved
+# modifiers — the optimizer's real inputs — so it measures the model end-to-end as actually used.
+cargo run --bin audit_battlelogs -- data/latest-sync-snapshot.json --static-order
+
+# Synced-input replay audit (the canonical model-accuracy test):
+# reconstructs the optimizer's REAL inputs per battle from synced config only — player ship
+# (catalog at tier/level/components), the crew that fought (captain/bridge/below-deck officer
+# id+rank from the battlelog journal), account research modifiers, hostile from target catalog —
+# drives the exact optimizer projection (replay_named_crew_projection) and compares to observed
+# results. Reports win/loss outcome accuracy and hull-LOST (damage-taken) percent error. No
+# captured runtime stats are used. Add --full for per-battle detail.
+cargo run --bin audit_battlelogs -- data/latest-sync-snapshot.json --synced-replay
 ```
 
 The `dx` CLI is the Dioxus tooling: `curl -sSL http://dioxus.dev/install.sh | sh`.
@@ -102,6 +117,7 @@ stfc-mod POST /sync
 ### Debug env vars
 
 - `STFC_DEBUG_READINESS=1` — prints combat readiness gap diagnostics to stderr on each dashboard refresh
+- `STFC_DEBUG_STATIC_AUDIT=1` — with `audit_battlelogs --static-order`, prints per-battle per-defender HP reconstruction (static base hull, resolved `hull_hp` modifier, projected vs observed initial hull) to stderr. Useful for diagnosing forward-projection stat reconstruction (e.g. inflated `hull_hp` modifiers).
 
 ### Gotchas
 

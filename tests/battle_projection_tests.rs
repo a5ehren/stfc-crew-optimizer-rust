@@ -1,5 +1,6 @@
 use stfc_crew_optimizer_rust::core::battle_projection::{
     project_battlelogs_observed_order, project_observation_rows_observed_order,
+    project_observation_rows_static_order,
 };
 use stfc_crew_optimizer_rust::core::combat_observations::{
     apply_python_observation_overlays, extract_combat_observations,
@@ -40,6 +41,28 @@ fn observed_order_projection_reports_damage_and_final_state_metrics() {
     assert_eq!(battle.projected_final_state["hostile"].shield, 0);
     assert_eq!(battle.projected_final_state["hostile"].hull, 800);
     assert_eq!(battle.projected_final_state, battle.observed_final_state,);
+}
+
+#[test]
+fn static_order_projection_reports_final_state_metrics_without_per_attack_damage_error() {
+    let snapshot = snapshot_from_rows(EXACT_MATCH_BATTLELOG);
+    let catalog = CombatStaticCatalog::from_json(FIXTURE_CATALOG).expect("catalog");
+    let export = extract_combat_observations(&snapshot);
+
+    let report = project_observation_rows_static_order(export.rows, export.gaps, &catalog);
+
+    assert_eq!(report.mode, "static-order");
+    assert_eq!(report.observation_gap_count, 0);
+    assert_eq!(report.projection_gap_count, 0);
+    assert_eq!(report.summary.battle_count, 1);
+    // Static order has no 1:1 correspondence to observed attacks, so per-attack damage error and
+    // weapon-sequence comparison are intentionally not measured.
+    assert_eq!(report.summary.damage_error.count, 0);
+    assert_eq!(report.summary.weapon_sequence_mismatches, 0);
+    assert!(report.battles[0].attacks.is_empty());
+    // Final-state metrics are populated (one shield + one hull error per side).
+    assert_eq!(report.summary.final_state_error.count, 4);
+    assert_eq!(report.summary.final_hull_percent_error.count, 2);
 }
 
 #[test]
