@@ -4,11 +4,14 @@ use std::{
     time::Instant,
 };
 
-use crate::core::combat_modifiers::ModifierTotals;
+use crate::core::combat_modifiers::{
+    aggregate_supported_modifiers_filtered, merge_modifier_totals, ModifierTotals,
+};
 use crate::core::combat_static_catalog::{CombatStaticCatalog, CombatStaticShip};
 use crate::core::crew_effects::{
-    evaluate_crew_effects, CombatContext, CombatType, ConditionProbabilities, CrewEffectState,
-    CrewMemberEffectInput, EffectSupportError, OfficerRole, ShipClass,
+    evaluate_crew_effects, modifier_condition_probability, CombatContext, CombatType,
+    ConditionProbabilities, CrewEffectState, CrewMemberEffectInput, EffectSupportError,
+    OfficerRole, ShipClass,
 };
 use crate::core::optimizer::{
     below_deck_core_priority, CombatProjection, CrewSet, ExactnessStatus, Objective,
@@ -21,6 +24,7 @@ use crate::core::projection::{
     ProjectionRequest, ProjectionSide,
 };
 use crate::core::projection_input::{PlayerShipProfile, ProjectionSources};
+use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::static_catalog::{StaticCatalog, TargetSpec};
 
 const EXACT_MAX_COMBAT_PROJECTION_ROUNDS: u32 = 100;
@@ -141,7 +145,7 @@ pub fn optimize_exact_with_combat(
     catalog: &StaticCatalog,
     combat_catalog: &CombatStaticCatalog,
     projection_sources: &ProjectionSources,
-    base_modifiers: ModifierTotals,
+    snapshot: &RawSnapshot,
     profile: &PlayerProfile,
     request: OptimizationRequest,
 ) -> OptimizationReport {
@@ -173,6 +177,44 @@ pub fn optimize_exact_with_combat(
             started,
         );
     };
+
+    // Compute base modifiers filtered to this specific target: faction-, armada-, and
+    // ship-class-conditional research bonuses only apply when their condition matches the hostile.
+    // This mirrors the synced-replay audit path so crew scoring uses the same modifiers that
+    // would actually fire in the battle, not every faction's bonus unconditionally stacked.
+    let battle_class = projection_battle_class_for_target(&target);
+    let base_context = CombatContext {
+        combat_type: match battle_class {
+            ProjectionBattleClass::WaveDefense => CombatType::WaveDefense,
+            ProjectionBattleClass::Armada => CombatType::GroupArmada,
+            _ => CombatType::Hostile,
+        },
+        self_ship_class: None,
+        enemy_ship_class: hull_type_to_ship_class(target.hull_type.trim()),
+        enemy_faction_id: if target.faction_filter_id.is_empty() {
+            None
+        } else {
+            Some(target.faction_filter_id.clone())
+        },
+        is_attacking: true,
+    };
+    let mut base_modifiers =
+        aggregate_supported_modifiers_filtered(snapshot, combat_catalog, |effect| {
+            modifier_condition_probability(&base_context, effect) > 0.0
+        })
+        .totals;
+    // Include player ship bonuses that have faction-specific effects against this target
+    // (e.g. Enterprise NX-01 vs Xindi grants +2.2M all_damage via ship_bonus_ids).
+    for ship in &projection_sources.player_ships {
+        use crate::core::battle_projection::player_ship_bonus_modifiers_for_replay;
+        let ship_bonus = player_ship_bonus_modifiers_for_replay(
+            &ship.static_ship,
+            ship.level.max(1) as i64,
+            combat_catalog,
+            &base_context,
+        );
+        merge_modifier_totals(&mut base_modifiers, ship_bonus);
+    }
 
     let ship_candidates = select_exact_ship_candidates(profile, &target);
     let mut warnings = Vec::new();

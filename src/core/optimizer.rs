@@ -207,7 +207,7 @@ pub fn optimize_with_combat(
     catalog: &StaticCatalog,
     combat_catalog: &CombatStaticCatalog,
     projection_sources: &ProjectionSources,
-    modifier_totals: ModifierTotals,
+    snapshot: &crate::core::raw_snapshot::RawSnapshot,
     profile: &PlayerProfile,
     request: OptimizationRequest,
 ) -> OptimizationReport {
@@ -215,7 +215,7 @@ pub fn optimize_with_combat(
         catalog,
         combat_catalog,
         projection_sources,
-        modifier_totals,
+        snapshot,
         profile,
         request,
     )

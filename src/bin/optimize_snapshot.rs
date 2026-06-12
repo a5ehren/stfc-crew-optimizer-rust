@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use stfc_crew_optimizer_rust::core::combat_modifiers::aggregate_supported_modifiers;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::optimizer::{
     optimize_with_combat, Objective, OptimizationRequest,
@@ -32,12 +31,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let combat_catalog = CombatStaticCatalog::embedded()?;
     let profile = PlayerProfile::from_snapshot(&snapshot, &static_catalog);
     let projection_sources = build_projection_sources(&snapshot, &combat_catalog);
-    let modifier_aggregation = aggregate_supported_modifiers(&snapshot, &combat_catalog);
     let report = optimize_with_combat(
         &static_catalog,
         &combat_catalog,
         &projection_sources,
-        modifier_aggregation.totals,
+        &snapshot,
         &profile,
         OptimizationRequest::new(target_id, objective),
     );
@@ -51,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "owned_officer_count": profile.owned_officers.len(),
             "combat_ready_ship_count": projection_sources.player_ships.len(),
             "combat_gap_count": projection_sources.gaps.len(),
-            "modifier_gap_count": modifier_aggregation.gaps.len(),
+            "modifier_gap_count": 0,
             "report": report,
         }))?
     );

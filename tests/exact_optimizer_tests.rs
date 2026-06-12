@@ -181,7 +181,7 @@ fn exact_search_returns_one_exact_winner_for_policy_selected_ship() {
         &catalog,
         &combat_catalog,
         &projection_sources,
-        ModifierTotals::default(),
+        &stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot::default(),
         &profile,
         OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
     );
@@ -244,7 +244,7 @@ fn exact_search_skips_unsupported_officer_effects_and_records_warning() {
         &catalog,
         &combat_catalog,
         &projection_sources,
-        ModifierTotals::default(),
+        &stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot::default(),
         &profile,
         OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
     );
@@ -326,7 +326,7 @@ fn exact_search_scores_all_below_deck_combinations_with_projection() {
         &catalog,
         &combat_catalog,
         &projection_sources,
-        ModifierTotals::default(),
+        &stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot::default(),
         &profile,
         OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
     );

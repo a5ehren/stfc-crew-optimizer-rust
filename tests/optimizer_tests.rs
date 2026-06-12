@@ -226,7 +226,7 @@ fn optimizer_uses_combat_projection_sources_when_available() {
         &catalog,
         &combat_catalog,
         &projection_sources,
-        ModifierTotals::default(),
+        &stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot::default(),
         &profile,
         OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
     );
@@ -308,7 +308,7 @@ fn combat_optimizer_selects_below_deck_officers_for_core_stat_projection() {
         &catalog,
         &combat_catalog,
         &projection_sources,
-        ModifierTotals::default(),
+        &stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot::default(),
         &profile,
         OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
     );
@@ -386,7 +386,7 @@ fn combat_optimizer_core_stat_thresholds_require_matching_ship_core_modifier() {
         &catalog,
         &combat_catalog,
         &projection_sources,
-        ModifierTotals::default(),
+        &stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot::default(),
         &profile,
         OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
     );
@@ -504,7 +504,7 @@ fn combat_optimizer_prefilters_below_deck_officers_without_non_pvp_below_skill()
         &catalog,
         &combat_catalog,
         &projection_sources,
-        ModifierTotals::default(),
+        &stfc_crew_optimizer_rust::core::raw_snapshot::RawSnapshot::default(),
         &profile,
         OptimizationRequest::new("target-hull-hostile-hull", Objective::KillsPerHull),
     );

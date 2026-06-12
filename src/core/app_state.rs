@@ -239,12 +239,11 @@ impl AppHandle {
         };
         let profile = PlayerProfile::from_snapshot(&snapshot, &self.catalog);
         let projection_sources = build_projection_sources(&snapshot, &self.combat_catalog);
-        let modifier_aggregation = aggregate_supported_modifiers(&snapshot, &self.combat_catalog);
         let report = optimize_with_combat(
             &self.catalog,
             &self.combat_catalog,
             &projection_sources,
-            modifier_aggregation.totals,
+            &snapshot,
             &profile,
             request,
         );
