@@ -84,10 +84,10 @@ pub struct ConditionProbabilities {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EffectConditionKind {
-    BurningEnemy,
-    BreachedEnemy,
-    HighMoraleEnemy,
-    AssimilatedEnemy,
+    Burning,
+    Breached,
+    HighMorale,
+    Assimilated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -249,19 +249,19 @@ fn apply_state_source(
     validate_state_source_effect(effect, rank)?;
     if let Some(chance) = effect_probability_if_present(effect) {
         match kind {
-            EffectConditionKind::BurningEnemy => {
+            EffectConditionKind::Burning => {
                 state.conditions.burning_enemy =
                     1.0 - (1.0 - state.conditions.burning_enemy) * (1.0 - chance);
             }
-            EffectConditionKind::BreachedEnemy => {
+            EffectConditionKind::Breached => {
                 state.conditions.breached_enemy =
                     1.0 - (1.0 - state.conditions.breached_enemy) * (1.0 - chance);
             }
-            EffectConditionKind::HighMoraleEnemy => {
+            EffectConditionKind::HighMorale => {
                 state.conditions.high_morale_enemy =
                     1.0 - (1.0 - state.conditions.high_morale_enemy) * (1.0 - chance);
             }
-            EffectConditionKind::AssimilatedEnemy => {
+            EffectConditionKind::Assimilated => {
                 state.conditions.assimilated_enemy =
                     1.0 - (1.0 - state.conditions.assimilated_enemy) * (1.0 - chance);
             }
@@ -327,10 +327,10 @@ fn required_condition_probability(
     effect: &CombatModifierEffect,
 ) -> Result<f64, EffectSupportError> {
     match effect_condition_kind(effect)? {
-        Some(EffectConditionKind::BurningEnemy) => Ok(state.conditions.burning_enemy),
-        Some(EffectConditionKind::BreachedEnemy) => Ok(state.conditions.breached_enemy),
-        Some(EffectConditionKind::HighMoraleEnemy) => Ok(state.conditions.high_morale_enemy),
-        Some(EffectConditionKind::AssimilatedEnemy) => Ok(state.conditions.assimilated_enemy),
+        Some(EffectConditionKind::Burning) => Ok(state.conditions.burning_enemy),
+        Some(EffectConditionKind::Breached) => Ok(state.conditions.breached_enemy),
+        Some(EffectConditionKind::HighMorale) => Ok(state.conditions.high_morale_enemy),
+        Some(EffectConditionKind::Assimilated) => Ok(state.conditions.assimilated_enemy),
         None => Ok(1.0),
     }
 }
@@ -645,10 +645,10 @@ fn effect_condition_kind(
         .and_then(serde_json::Value::as_str)
     {
         return match condition {
-            "burning_enemy" => Ok(Some(EffectConditionKind::BurningEnemy)),
-            "breached_enemy" => Ok(Some(EffectConditionKind::BreachedEnemy)),
-            "high_morale_enemy" => Ok(Some(EffectConditionKind::HighMoraleEnemy)),
-            "assimilated_enemy" => Ok(Some(EffectConditionKind::AssimilatedEnemy)),
+            "burning_enemy" => Ok(Some(EffectConditionKind::Burning)),
+            "breached_enemy" => Ok(Some(EffectConditionKind::Breached)),
+            "high_morale_enemy" => Ok(Some(EffectConditionKind::HighMorale)),
+            "assimilated_enemy" => Ok(Some(EffectConditionKind::Assimilated)),
             _ => Err(EffectSupportError::UnsupportedCondition {
                 source_id: effect.source_id.clone(),
             }),
@@ -661,10 +661,10 @@ fn effect_condition_kind(
         .and_then(serde_json::Value::as_str)
     {
         return match state {
-            "BATTLEUNITSTATE_ONFIRE" => Ok(Some(EffectConditionKind::BurningEnemy)),
-            "BATTLEUNITSTATE_BREACHED" => Ok(Some(EffectConditionKind::BreachedEnemy)),
-            "BATTLEUNITSTATE_HIGHMORALE" => Ok(Some(EffectConditionKind::HighMoraleEnemy)),
-            "BATTLEUNITSTATE_ASSIMILATED" => Ok(Some(EffectConditionKind::AssimilatedEnemy)),
+            "BATTLEUNITSTATE_ONFIRE" => Ok(Some(EffectConditionKind::Burning)),
+            "BATTLEUNITSTATE_BREACHED" => Ok(Some(EffectConditionKind::Breached)),
+            "BATTLEUNITSTATE_HIGHMORALE" => Ok(Some(EffectConditionKind::HighMorale)),
+            "BATTLEUNITSTATE_ASSIMILATED" => Ok(Some(EffectConditionKind::Assimilated)),
             _ => Err(EffectSupportError::UnsupportedCondition {
                 source_id: effect.source_id.clone(),
             }),

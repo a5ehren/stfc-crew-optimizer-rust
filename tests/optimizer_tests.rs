@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
-use stfc_crew_optimizer_rust::core::combat_modifiers::ModifierTotals;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::optimizer::{
     optimize, optimize_with_combat, ExactnessStatus, Objective, OptimizationRequest,

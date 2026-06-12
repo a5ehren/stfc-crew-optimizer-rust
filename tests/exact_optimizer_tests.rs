@@ -360,10 +360,14 @@ fn effect_cache_key_matches_equivalent_modifier_states() {
         normalized_effect_cache_key(right, Default::default())
     );
 
-    let mut left_conditions: ConditionProbabilities = Default::default();
-    left_conditions.breached_enemy = 0.25;
-    let mut right_conditions: ConditionProbabilities = Default::default();
-    right_conditions.high_morale_enemy = 0.25;
+    let left_conditions = ConditionProbabilities {
+        breached_enemy: 0.25,
+        ..Default::default()
+    };
+    let right_conditions = ConditionProbabilities {
+        high_morale_enemy: 0.25,
+        ..Default::default()
+    };
     assert_ne!(
         normalized_effect_cache_key(ModifierTotals::default(), left_conditions),
         normalized_effect_cache_key(ModifierTotals::default(), right_conditions)

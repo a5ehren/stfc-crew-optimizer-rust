@@ -22,3 +22,7 @@ A local Star Trek Fleet Command crew optimizer.
 
 [bundle.macos]
 minimum_system_version = "13.5"
+package_types = ["dmg"]
+
+[bundle.linux]
+package_types = ["deb", "appimage"]
