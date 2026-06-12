@@ -209,7 +209,7 @@ pub fn optimize_exact_with_combat(
         use crate::core::battle_projection::player_ship_bonus_modifiers_for_replay;
         let ship_bonus = player_ship_bonus_modifiers_for_replay(
             &ship.static_ship,
-            ship.level.max(1) as i64,
+            ship.level.max(1),
             combat_catalog,
             &base_context,
         );
@@ -489,7 +489,7 @@ fn search_ship_crews(
                         .filter(|officer| !bridge_ids.contains(officer.officer_id.as_str()))
                         .collect::<Vec<_>>();
                     candidates.sort_by(|left, right| officer_identity_order(left, right));
-                    let slots = EXACT_BELOW_DECK_SLOTS.min(candidates.len());
+                    let slots = EXACT_BELOW_DECK_SLOTS;
                     enumerate_projected_below_deck_combinations(
                         &candidates,
                         slots,
@@ -803,7 +803,7 @@ pub struct CrewReplayOutcome {
 /// Projects one specific (ship, captain, two bridge officers, below-deck) crew against a target
 /// using exactly the optimizer's modifier pipeline (research base modifiers + crew ability effects
 /// + officer core-stat thresholds) and the synced-linear forward projection. Inputs are all derived
-/// from synced config — no captured runtime stats.
+///   from synced config — no captured runtime stats.
 #[allow(clippy::too_many_arguments)]
 pub fn replay_named_crew_projection(
     catalog: &StaticCatalog,

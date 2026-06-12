@@ -48,7 +48,7 @@ jobs:
         run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.msi.outputs.path }}" --clobber
 
   macos-universal-app:
-    name: Build macOS universal app
+    name: Build macOS universal app (DMG)
     runs-on: macos-latest
     permissions:
       contents: write
@@ -60,19 +60,74 @@ jobs:
       - uses: swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
       - name: Install Dioxus CLI
         run: cargo install --locked dioxus-cli --version 0.7.9
-      - name: Build universal app bundle
-        run: ./scripts/package-macos-universal-app.sh
-      - name: Locate app zip
-        id: app
+      - name: Build universal DMG
+        run: dx bundle --platform macos --package-types dmg --release
+      - name: Locate DMG
+        id: dmg
         shell: bash
         run: |
-          app_zip="$(find dist -type f -name '*.zip' | head -n 1)"
-          if [[ -z "$app_zip" ]]; then
-            echo "No zip found under dist/" >&2
+          dmg="$(find dist -type f -name '*.dmg' | head -n 1)"
+          if [[ -z "$dmg" ]]; then
+            echo "No dmg found under dist/" >&2
             exit 1
           fi
-          echo "path=$app_zip" >> "$GITHUB_OUTPUT"
-      - name: Upload app to release
+          cp "$dmg" "dist/stfc-crew-optimizer-rust-universal.dmg"
+          echo "path=dist/stfc-crew-optimizer-rust-universal.dmg" >> "$GITHUB_OUTPUT"
+      - name: Upload DMG to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.app.outputs.path }}" --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.dmg.outputs.path }}" --clobber
+
+  linux-packages:
+    name: Build Linux packages (deb, AppImage)
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            arch: x64
+          - target: aarch64-unknown-linux-gnu
+            arch: arm64
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-4-dev libayatana-appindicator3-dev librsvg2-dev libvips-dev
+      - name: Install Dioxus CLI
+        run: cargo install --locked dioxus-cli --version 0.7.9
+      - name: Build deb and AppImage
+        run: dx bundle --platform linux --target "${{ matrix.target }}" --package-types deb,appimage --release
+      - name: Locate packages
+        id: packages
+        shell: bash
+        run: |
+          deb="$(find dist -type f -name '*.deb' | head -n 1)"
+          appimage="$(find dist -type f -name '*.AppImage' | head -n 1)"
+          if [[ -z "$deb" ]]; then
+            echo "No deb found under dist/" >&2
+            exit 1
+          fi
+          if [[ -z "$appimage" ]]; then
+            echo "No AppImage found under dist/" >&2
+            exit 1
+          fi
+          cp "$deb" "dist/stfc-crew-optimizer-rust-${{ matrix.arch }}.deb"
+          cp "$appimage" "dist/stfc-crew-optimizer-rust-${{ matrix.arch }}.AppImage"
+          echo "deb=dist/stfc-crew-optimizer-rust-${{ matrix.arch }}.deb" >> "$GITHUB_OUTPUT"
+          echo "appimage=dist/stfc-crew-optimizer-rust-${{ matrix.arch }}.AppImage" >> "$GITHUB_OUTPUT"
+      - name: Upload deb to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.packages.outputs.deb }}" --clobber
+      - name: Upload AppImage to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.packages.outputs.appimage }}" --clobber

@@ -232,7 +232,7 @@ pub fn replay_battlelogs_synced(
         // aggregate_supported_modifiers_filtered. Apply them here with the same faction-aware filter.
         let player_bonus = player_ship_bonus_modifiers_for_replay(
             &player_profile.static_ship,
-            player_profile.level.max(1) as i64,
+            player_profile.level.max(1),
             combat_catalog,
             &context,
         );
@@ -251,7 +251,7 @@ pub fn replay_battlelogs_synced(
         // leaving W1-W5 with only 1 effective shot each), which matches real near-zero incoming.
         let enemy_debuffs = player_ship_enemy_debuffs_for_replay(
             &player_profile.static_ship,
-            player_profile.level.max(1) as i64,
+            player_profile.level.max(1),
             combat_catalog,
             &context,
         );
