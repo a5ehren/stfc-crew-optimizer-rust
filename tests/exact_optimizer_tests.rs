@@ -47,7 +47,11 @@ fn ship_policy_uses_owned_hard_counter_only() {
     let profile = PlayerProfile::from_snapshot(&ship_policy_snapshot(true), &catalog);
     let target = catalog.target_by_id("target-explorer").expect("target");
 
-    let ships = select_exact_ship_candidates(&profile, target);
+    let empty_sources = stfc_crew_optimizer_rust::core::projection_input::ProjectionSources {
+        player_ships: vec![],
+        gaps: vec![],
+    };
+    let ships = select_exact_ship_candidates(&profile, target, &empty_sources);
 
     assert_eq!(ships.len(), 1);
     assert_eq!(ships[0].ship.spec.id, "ship-counter");
@@ -60,7 +64,11 @@ fn ship_policy_uses_strongest_overall_and_triangle_counter_without_owned_hard_co
     let profile = PlayerProfile::from_snapshot(&ship_policy_snapshot(false), &catalog);
     let target = catalog.target_by_id("target-explorer").expect("target");
 
-    let ships = select_exact_ship_candidates(&profile, target);
+    let empty_sources = stfc_crew_optimizer_rust::core::projection_input::ProjectionSources {
+        player_ships: vec![],
+        gaps: vec![],
+    };
+    let ships = select_exact_ship_candidates(&profile, target, &empty_sources);
 
     assert_eq!(ships.len(), 2);
     assert_eq!(ships[0].ship.spec.id, "ship-strongest");

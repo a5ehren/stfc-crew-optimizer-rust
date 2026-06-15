@@ -256,8 +256,13 @@ impl AppHandle {
             let guard = self.inner.read().expect("app state lock poisoned");
             guard.snapshot.clone()
         };
-        let readiness = build_projection_sources(&snapshot, &self.combat_catalog);
-        readiness.player_ships.first().map(|ship| ship.level as u32)
+        // Operations building (bid=0) level == player ops level
+        snapshot
+            .rows("module")
+            .into_iter()
+            .find(|row| row.get("bid").and_then(|v| v.as_i64()) == Some(0))
+            .and_then(|row| row.get("level").and_then(|v| v.as_i64()))
+            .map(|level| level as u32)
     }
 
     pub fn record_optimizer_warnings(&self, warnings: &[String]) {

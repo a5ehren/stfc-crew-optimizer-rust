@@ -70,7 +70,7 @@ pub fn Dashboard() -> Element {
     let mut selected_type_filter = use_signal(|| "all".to_string());
     let mut selected_family_id_signal = use_signal(|| None::<String>);
     let mut selected_target_id_signal = use_signal(|| None::<String>);
-    let mut objective = use_signal(|| Objective::StandardLoot);
+    let mut objective = use_signal(|| Objective::StandardLootPerKill);
     let language = use_context::<Signal<Language>>();
     let localization_cache_dir = use_context::<LocalizationCacheDir>();
     let sync_setup = use_context::<CommunityPatchSetup>();
@@ -150,6 +150,7 @@ pub fn Dashboard() -> Element {
                 .find(|family| family.id == *family_id)
         })
         .cloned();
+    let player_level = app.player_level();
     let selected_id = selected_family.as_ref().and_then(|family| {
         selected_target_id_signal()
             .filter(|target_id| {
@@ -158,9 +159,8 @@ pub fn Dashboard() -> Element {
                     .iter()
                     .any(|level| level.target_id == *target_id)
             })
-            .or_else(|| family.levels.first().map(|level| level.target_id.clone()))
+            .or_else(|| default_level_target_id(&family.levels, player_level))
     });
-    let player_level = app.player_level();
     let report = selected_id.as_ref().map(|target_id| {
         app.optimize_target(OptimizationRequest::new(target_id.clone(), objective()))
     });
@@ -628,6 +628,7 @@ fn OptimizerPanel(
 
                 if let Some(family) = selected_family {
                     TargetLevelSelector {
+                        key: "{selected_family_id:?}",
                         translator,
                         game_text: game_text.clone(),
                         family,
@@ -736,6 +737,42 @@ fn TargetFilterControls(
     }
 }
 
+fn default_level_target_id(
+    levels: &[stfc_crew_optimizer_rust::core::static_catalog::TargetLevelOption],
+    player_level: Option<u32>,
+) -> Option<String> {
+    if levels.is_empty() {
+        return None;
+    }
+    let Some(pl) = player_level else {
+        return levels.first().map(|l| l.target_id.clone());
+    };
+    if let Some(level) = levels.iter().find(|l| l.level == pl) {
+        return Some(level.target_id.clone());
+    }
+    let min_level = levels.iter().map(|l| l.level).min().unwrap_or(0);
+    let max_level = levels.iter().map(|l| l.level).max().unwrap_or(0);
+    if max_level < pl {
+        return levels
+            .iter()
+            .find(|l| l.level == max_level)
+            .map(|l| l.target_id.clone());
+    }
+    if min_level > pl {
+        return levels
+            .iter()
+            .find(|l| l.level == min_level)
+            .map(|l| l.target_id.clone());
+    }
+    levels
+        .iter()
+        .min_by_key(|l| {
+            let diff = l.level.abs_diff(pl);
+            (diff, !(l.level > pl) as u32)
+        })
+        .map(|l| l.target_id.clone())
+}
+
 fn filter_options_with_all(
     all_option: TargetFilterOption,
     mut options: Vec<TargetFilterOption>,
@@ -802,48 +839,8 @@ fn TargetLevelSelector(
     on_select_target: EventHandler<String>,
     player_level: Option<u32>,
 ) -> Element {
-    // Algorithm to pick initial level choice:
-    // 1. If exact match to player level -> pick that, done
-    // 2. If max_hostile_level is less than player level -> pick that, done
-    // 3. If min_hostile_level is greater than player level -> pick that, done
-    // 4. If player level falls in the range but no exact match, pick next level UP from player level (usually +1)
-    let selected = selected_target_id.or_else(|| {
-        player_level
-            .and_then(|pl| {
-                let levels = &family.levels;
-                if levels.is_empty() {
-                    return None;
-                }
-                // Find exact match
-                if let Some(level) = levels.iter().find(|l| l.level == pl) {
-                    return Some(level.target_id.clone());
-                }
-                // Find min and max hostile levels
-                let min_level = levels.iter().map(|l| l.level).min().unwrap_or(0);
-                let max_level = levels.iter().map(|l| l.level).max().unwrap_or(0);
-                // If max_hostile_level < player_level -> pick max
-                if max_level < pl {
-                    return levels
-                        .iter()
-                        .find(|l| l.level == max_level)
-                        .map(|l| l.target_id.clone());
-                }
-                // If min_hostile_level > player_level -> pick min
-                if min_level > pl {
-                    return levels
-                        .iter()
-                        .find(|l| l.level == min_level)
-                        .map(|l| l.target_id.clone());
-                }
-                // Player level falls in range but no exact match -> pick next level UP
-                levels
-                    .iter()
-                    .filter(|l| l.level > pl)
-                    .min_by_key(|l| l.level)
-                    .map(|l| l.target_id.clone())
-            })
-            .or_else(|| family.levels.first().map(|level| level.target_id.clone()))
-    });
+    let selected =
+        selected_target_id.or_else(|| default_level_target_id(&family.levels, player_level));
     let label = translator.text(TextKey::HostileLevel).to_string();
     let family_name = game_text.target_family_name(&family);
     let level_options = family
@@ -893,13 +890,7 @@ fn ObjectiveSelector(
     objective: Objective,
     on_objective: EventHandler<Objective>,
 ) -> Element {
-    let objectives = [
-        Objective::StandardLoot,
-        Objective::StandardLootPerKill,
-        Objective::ChestLoot,
-        Objective::FactionReputation,
-        Objective::KillsPerHull,
-    ];
+    let objectives = [Objective::StandardLootPerKill, Objective::KillsPerHull];
     let pressed = Some(HashSet::from([objective_index(objective)]));
     let objective_options = objectives
         .iter()

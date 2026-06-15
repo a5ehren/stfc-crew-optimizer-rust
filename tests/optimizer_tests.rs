@@ -263,10 +263,10 @@ fn combat_optimizer_selects_below_deck_officers_for_core_stat_projection() {
         ]
     });
     fixture["officers"] = json!([
-        {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
-        {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
-        {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
-        {"id":"104","display_name":"Z Health Below","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":100.0}
+        {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0,"captain_ability_id":"cap-a","officer_ability_id":"side-a"},
+        {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0,"captain_ability_id":"cap-b","officer_ability_id":"side-b"},
+        {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0,"officer_ability_id":"side-c"},
+        {"id":"104","display_name":"Z Health Below","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":100.0,"below_deck_ability_id":"below-z"}
     ]);
     fixture["ships"][0]["core_stat_modifiers"] = json!([
         {"stat": "OFFICERCORESTATTYPE_HEALTH", "bonus": 3.5, "threshold": 75.0}
@@ -344,10 +344,10 @@ fn combat_optimizer_core_stat_thresholds_require_matching_ship_core_modifier() {
         ]
     });
     fixture["officers"] = json!([
-        {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
-        {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
-        {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0},
-        {"id":"104","display_name":"Z Health Below","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":100.0}
+        {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0,"captain_ability_id":"cap-a","officer_ability_id":"side-a"},
+        {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0,"captain_ability_id":"cap-b","officer_ability_id":"side-b"},
+        {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":0.0,"officer_ability_id":"side-c"},
+        {"id":"104","display_name":"Z Health Below","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"rarity":"RARITY_COMMON","core_health":100.0,"below_deck_ability_id":"below-z"}
     ]);
     let catalog_json = serde_json::to_string(&fixture).expect("fixture serializes");
     let catalog = StaticCatalog::from_json(&catalog_json).expect("catalog parses");
@@ -767,7 +767,9 @@ const FIXTURE: &str = r#"{
       "attack_bonus": 0.20,
       "defense_bonus": 0.02,
       "loot_bonus": 0.35,
-      "rep_bonus": 0.0
+      "rep_bonus": 0.0,
+      "captain_ability_id": "cap-loot",
+      "officer_ability_id": "side-loot"
     },
     {
       "id": "102",
@@ -775,7 +777,9 @@ const FIXTURE: &str = r#"{
       "attack_bonus": 0.14,
       "defense_bonus": 0.32,
       "loot_bonus": 0.0,
-      "rep_bonus": 0.0
+      "rep_bonus": 0.0,
+      "captain_ability_id": "cap-shield",
+      "officer_ability_id": "side-shield"
     },
     {
       "id": "103",
@@ -783,7 +787,8 @@ const FIXTURE: &str = r#"{
       "attack_bonus": 0.22,
       "defense_bonus": 0.01,
       "loot_bonus": 0.0,
-      "rep_bonus": 0.0
+      "rep_bonus": 0.0,
+      "officer_ability_id": "side-damage"
     },
     {
       "id": "104",
@@ -791,7 +796,8 @@ const FIXTURE: &str = r#"{
       "attack_bonus": 0.03,
       "defense_bonus": 0.08,
       "loot_bonus": 0.0,
-      "rep_bonus": 0.25
+      "rep_bonus": 0.25,
+      "officer_ability_id": "side-rep"
     }
   ]
 }"#;
@@ -843,10 +849,10 @@ const SHIP_SIDE_COUNTER_FIXTURE: &str = r#"{
     }
   ],
   "officers": [
-    {"id":"101","display_name":"Loot Captain","attack_bonus":0.20,"defense_bonus":0.02,"loot_bonus":0.35,"rep_bonus":0.0},
-    {"id":"102","display_name":"Shield Captain","attack_bonus":0.14,"defense_bonus":0.32,"loot_bonus":0.0,"rep_bonus":0.0},
-    {"id":"103","display_name":"Damage Officer","attack_bonus":0.22,"defense_bonus":0.01,"loot_bonus":0.0,"rep_bonus":0.0},
-    {"id":"104","display_name":"Reputation Officer","attack_bonus":0.03,"defense_bonus":0.08,"loot_bonus":0.0,"rep_bonus":0.25}
+    {"id":"101","display_name":"Loot Captain","attack_bonus":0.20,"defense_bonus":0.02,"loot_bonus":0.35,"rep_bonus":0.0,"captain_ability_id":"cap-loot","officer_ability_id":"side-loot"},
+    {"id":"102","display_name":"Shield Captain","attack_bonus":0.14,"defense_bonus":0.32,"loot_bonus":0.0,"rep_bonus":0.0,"captain_ability_id":"cap-shield","officer_ability_id":"side-shield"},
+    {"id":"103","display_name":"Damage Officer","attack_bonus":0.22,"defense_bonus":0.01,"loot_bonus":0.0,"rep_bonus":0.0,"officer_ability_id":"side-damage"},
+    {"id":"104","display_name":"Reputation Officer","attack_bonus":0.03,"defense_bonus":0.08,"loot_bonus":0.0,"rep_bonus":0.25,"officer_ability_id":"side-rep"}
   ]
 }"#;
 
@@ -985,9 +991,9 @@ const COMBAT_OPTIMIZER_FIXTURE: &str = r#"{
     }
   ],
   "officers": [
-    {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0},
-    {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0},
-    {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0}
+    {"id":"101","display_name":"A","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"captain_ability_id":"cap-a","officer_ability_id":"side-a"},
+    {"id":"102","display_name":"B","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"captain_ability_id":"cap-b","officer_ability_id":"side-b"},
+    {"id":"103","display_name":"C","attack_bonus":0.0,"defense_bonus":0.0,"loot_bonus":0.0,"rep_bonus":0.0,"officer_ability_id":"side-c"}
   ]
 }"#;
 
@@ -1099,11 +1105,22 @@ const COMBAT_FIXTURE_CATALOG: &str = r#"{
     "hostile-weapon": {"id":"hostile-weapon","name":"Weapon","component_type":"COMPONENTTYPE_WEAPON","weapon":{"minimum_damage":10.0,"maximum_damage":20.0,"shots":1.0,"warm_up":1,"cooldown":1,"accuracy":50.0,"penetration":50.0,"modulation":50.0,"crit_chance":0.0,"crit_modifier":1.0}}
   },
   "ship_tier_modifiers": {},
+  "officer_core_stat_thresholds": {
+    "3": [
+      {"threshold": 50.0, "bonus": 1.0}
+    ]
+  },
   "modifier_effects": {
     "cap-hostile": [{"source_id":"cap-hostile","source_name":"Captain Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
     "side-hostile-captain": [{"source_id":"side-hostile-captain","source_name":"Captain Side Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
     "side-hostile-one": [{"source_id":"side-hostile-one","source_name":"Side One Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
     "side-hostile-two": [{"source_id":"side-hostile-two","source_name":"Side Two Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
-    "below-hostile": [{"source_id":"below-hostile","source_name":"Below Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}]
+    "below-hostile": [{"source_id":"below-hostile","source_name":"Below Noop","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "cap-a": [{"source_id":"cap-a","source_name":"Captain A","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "cap-b": [{"source_id":"cap-b","source_name":"Captain B","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-a": [{"source_id":"side-a","source_name":"Side A","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-b": [{"source_id":"side-b","source_name":"Side B","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "side-c": [{"source_id":"side-c","source_name":"Side C","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}],
+    "below-z": [{"source_id":"below-z","source_name":"Below Z","modifier_code":"66","modifier_label":"noop","op":"BUFFOPERATION_ADD","values":[0.0],"show_percentage":true}]
   }
 }"#;

@@ -703,7 +703,7 @@ fn below_deck_slot_eligible(officer: &OwnedOfficer) -> bool {
         && !officer.spec.below_deck_ability_non_combat_only
 }
 
-fn officer_priority(officer: &OwnedOfficer, objective: Objective) -> f64 {
+pub(crate) fn officer_priority(officer: &OwnedOfficer, objective: Objective) -> f64 {
     let bonuses = &officer.spec;
     match objective {
         Objective::StandardLoot | Objective::StandardLootPerKill | Objective::ChestLoot => {

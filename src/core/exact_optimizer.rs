@@ -1,6 +1,8 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+    thread,
     time::Instant,
 };
 
@@ -28,6 +30,10 @@ use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::static_catalog::{StaticCatalog, TargetSpec};
 
 const EXACT_MAX_COMBAT_PROJECTION_ROUNDS: u32 = 100;
+const EXACT_MAX_COMBAT_SHIP_CANDIDATES: usize = 8;
+const EXACT_MAX_CAPTAIN_CANDIDATES: usize = 24;
+const EXACT_MAX_BRIDGE_CANDIDATES: usize = 24;
+const EXACT_MAX_BELOW_DECK_CANDIDATES: usize = 96;
 const EXACT_BELOW_DECK_SLOTS: usize = 0;
 const GREEDY_BELOW_DECK_SLOTS: usize = 2;
 const EXACT_ADVISORY_THRESHOLD_MS: u128 = 15_000;
@@ -216,7 +222,7 @@ pub fn optimize_exact_with_combat(
         merge_modifier_totals(&mut base_modifiers, ship_bonus);
     }
 
-    let ship_candidates = select_exact_ship_candidates(profile, &target);
+    let ship_candidates = select_exact_ship_candidates(profile, &target, &projection_sources);
     let mut warnings = Vec::new();
     let pools = supported_exact_role_pools(
         combat_catalog,
@@ -432,9 +438,13 @@ fn search_ship_crews(
     pools: &ExactRolePools,
     audit: &mut OptimizationAudit,
 ) -> Result<Option<OptimizationResult>, EffectSupportError> {
-    let mut best = None;
-    let mut projection_cache = BTreeMap::new();
+    // Shared projection cache for parallel workers
+    let projection_cache = Arc::new(Mutex::new(BTreeMap::new()));
+    // Shared best result
+    let best = Arc::new(Mutex::new(None));
 
+    // Collect all bridge combinations to evaluate
+    let mut bridge_combos = Vec::new();
     for captain in &pools.captains {
         for first_index in 0..pools.bridge.len() {
             let first = &pools.bridge[first_index];
@@ -446,98 +456,218 @@ fn search_ship_crews(
                 {
                     continue;
                 }
-
-                audit.bridge_combinations_evaluated += 1;
-                let bridge_ids = BTreeSet::from([
-                    captain.officer_id.as_str(),
-                    first.officer_id.as_str(),
-                    second.officer_id.as_str(),
-                ]);
-                if EXACT_BELOW_DECK_SLOTS == 0 {
-                    // Below-deck is filled by strength after the bridge search; score bridge-only.
-                    audit.below_deck_branches_evaluated += 1;
-                    let Some(result) = score_full_candidate(
-                        catalog,
-                        combat_catalog,
-                        objective,
-                        target,
-                        target_ship,
-                        player_profile,
-                        base_modifiers,
-                        battle_class,
-                        ship,
-                        captain,
-                        first,
-                        second,
-                        vec![],
-                        &mut projection_cache,
-                        audit,
-                    )?
-                    else {
-                        continue;
-                    };
-                    if best
-                        .as_ref()
-                        .is_none_or(|best| result_order(&result, best).is_lt())
-                    {
-                        best = Some(result);
-                    }
-                } else {
-                    let mut candidates = pools
-                        .below_deck
-                        .iter()
-                        .filter(|officer| !bridge_ids.contains(officer.officer_id.as_str()))
-                        .collect::<Vec<_>>();
-                    candidates.sort_by(|left, right| officer_identity_order(left, right));
-                    let slots = EXACT_BELOW_DECK_SLOTS;
-                    enumerate_projected_below_deck_combinations(
-                        &candidates,
-                        slots,
-                        0,
-                        &mut Vec::new(),
-                        &mut |selected| {
-                            audit.below_deck_branches_evaluated += 1;
-                            let below_deck = selected
-                                .iter()
-                                .map(|officer| (*officer).clone())
-                                .collect::<Vec<_>>();
-
-                            let Some(result) = score_full_candidate(
-                                catalog,
-                                combat_catalog,
-                                objective,
-                                target,
-                                target_ship,
-                                player_profile,
-                                base_modifiers,
-                                battle_class,
-                                ship,
-                                captain,
-                                first,
-                                second,
-                                below_deck,
-                                &mut projection_cache,
-                                audit,
-                            )?
-                            else {
-                                return Ok(());
-                            };
-
-                            if best
-                                .as_ref()
-                                .is_none_or(|best| result_order(&result, best).is_lt())
-                            {
-                                best = Some(result);
-                            }
-                            Ok(())
-                        },
-                    )?;
-                }
+                bridge_combos.push((captain.clone(), first.clone(), second.clone()));
             }
         }
     }
 
-    Ok(best)
+    audit.bridge_combinations_evaluated = bridge_combos.len();
+
+    // Process in parallel if we have multiple combinations
+    let worker_count = thread::available_parallelism()
+        .map(|p| p.get())
+        .unwrap_or(1)
+        .min(bridge_combos.len());
+
+    if worker_count <= 1 {
+        // Single-threaded path
+        for (captain, first, second) in bridge_combos {
+            evaluate_bridge_combo(
+                catalog,
+                combat_catalog,
+                objective,
+                target,
+                target_ship,
+                player_profile,
+                base_modifiers,
+                battle_class,
+                ship,
+                pools,
+                &captain,
+                &first,
+                &second,
+                &projection_cache,
+                &best,
+                audit,
+            )?;
+        }
+    } else {
+        // Multi-threaded path - collect results from each thread and merge
+        let results: Vec<_> = thread::scope(|scope| {
+            let mut handles = Vec::new();
+            let chunks = bridge_combos.len().div_ceil(worker_count);
+
+            for chunk in bridge_combos.chunks(chunks) {
+                let chunk = chunk.to_vec();
+                let projection_cache = Arc::clone(&projection_cache);
+                let best = Arc::clone(&best);
+
+                handles.push(scope.spawn(move || {
+                    let mut local_audit = OptimizationAudit {
+                        exactness_status: ExactnessStatus::Exact,
+                        searched_ships: Vec::new(),
+                        eligible_captains: 0,
+                        eligible_bridge_officers: 0,
+                        eligible_below_deck_officers: 0,
+                        bridge_combinations_evaluated: 0,
+                        below_deck_branches_evaluated: 0,
+                        below_deck_branches_pruned: 0,
+                        projection_cache: ProjectionCacheAudit::default(),
+                        elapsed_ms: 0,
+                        advisory_threshold_crossed: false,
+                        notes: Vec::new(),
+                    };
+
+                    for (captain, first, second) in chunk {
+                        evaluate_bridge_combo(
+                            catalog,
+                            combat_catalog,
+                            objective,
+                            target,
+                            target_ship,
+                            player_profile,
+                            base_modifiers,
+                            battle_class,
+                            ship,
+                            pools,
+                            &captain,
+                            &first,
+                            &second,
+                            &projection_cache,
+                            &best,
+                            &mut local_audit,
+                        )?;
+                    }
+
+                    // Return local audit for merging
+                    Ok::<_, EffectSupportError>(local_audit)
+                }));
+            }
+
+            let mut results = Vec::new();
+            for handle in handles {
+                results.push(handle.join().expect("optimizer worker panicked")?);
+            }
+
+            Ok::<_, EffectSupportError>(results)
+        })?;
+
+        // Merge all local audits
+        for local_audit in results {
+            audit.projection_cache.hits += local_audit.projection_cache.hits;
+            audit.projection_cache.misses += local_audit.projection_cache.misses;
+            audit.below_deck_branches_evaluated += local_audit.below_deck_branches_evaluated;
+            audit.below_deck_branches_pruned += local_audit.below_deck_branches_pruned;
+        }
+    }
+
+    let best_lock = best.lock().unwrap();
+    Ok(best_lock.clone())
+}
+
+fn evaluate_bridge_combo(
+    catalog: &StaticCatalog,
+    combat_catalog: &CombatStaticCatalog,
+    objective: Objective,
+    target: &TargetSpec,
+    target_ship: &CombatStaticShip,
+    player_profile: &PlayerShipProfile,
+    base_modifiers: ModifierTotals,
+    battle_class: ProjectionBattleClass,
+    ship: &OwnedShip,
+    pools: &ExactRolePools,
+    captain: &OwnedOfficer,
+    first: &OwnedOfficer,
+    second: &OwnedOfficer,
+    projection_cache: &Arc<Mutex<BTreeMap<EffectCacheKey, Option<CombatProjection>>>>,
+    best: &Arc<Mutex<Option<OptimizationResult>>>,
+    audit: &mut OptimizationAudit,
+) -> Result<(), EffectSupportError> {
+    let bridge_ids = BTreeSet::from([
+        captain.officer_id.as_str(),
+        first.officer_id.as_str(),
+        second.officer_id.as_str(),
+    ]);
+
+    if EXACT_BELOW_DECK_SLOTS == 0 {
+        // Below-deck is filled by strength after the bridge search; score bridge-only.
+        audit.below_deck_branches_evaluated += 1;
+        if let Some(result) = score_full_candidate(
+            catalog,
+            combat_catalog,
+            objective,
+            target,
+            target_ship,
+            player_profile,
+            base_modifiers,
+            battle_class,
+            ship,
+            captain,
+            first,
+            second,
+            vec![],
+            projection_cache,
+            audit,
+        )? {
+            let mut best_lock = best.lock().unwrap();
+            if best_lock
+                .as_ref()
+                .is_none_or(|b| result_order(&result, b).is_lt())
+            {
+                *best_lock = Some(result);
+            }
+        }
+    } else {
+        let mut candidates = pools
+            .below_deck
+            .iter()
+            .filter(|officer| !bridge_ids.contains(officer.officer_id.as_str()))
+            .collect::<Vec<_>>();
+        candidates.sort_by(|left, right| officer_identity_order(left, right));
+        let slots = EXACT_BELOW_DECK_SLOTS;
+        enumerate_projected_below_deck_combinations(
+            &candidates,
+            slots,
+            0,
+            &mut Vec::new(),
+            &mut |selected| {
+                audit.below_deck_branches_evaluated += 1;
+                let below_deck = selected
+                    .iter()
+                    .map(|officer| (*officer).clone())
+                    .collect::<Vec<_>>();
+
+                if let Some(result) = score_full_candidate(
+                    catalog,
+                    combat_catalog,
+                    objective,
+                    target,
+                    target_ship,
+                    player_profile,
+                    base_modifiers,
+                    battle_class,
+                    ship,
+                    captain,
+                    first,
+                    second,
+                    below_deck,
+                    projection_cache,
+                    audit,
+                )? {
+                    let mut best_lock = best.lock().unwrap();
+                    if best_lock
+                        .as_ref()
+                        .is_none_or(|b| result_order(&result, b).is_lt())
+                    {
+                        *best_lock = Some(result);
+                    }
+                }
+                Ok(())
+            },
+        )?;
+    }
+
+    Ok(())
 }
 
 fn enumerate_projected_below_deck_combinations<'a>(
@@ -582,7 +712,7 @@ fn score_full_candidate(
     first_bridge: &OwnedOfficer,
     second_bridge: &OwnedOfficer,
     below_deck: Vec<OwnedOfficer>,
-    projection_cache: &mut BTreeMap<EffectCacheKey, Option<CombatProjection>>,
+    projection_cache: &Arc<Mutex<BTreeMap<EffectCacheKey, Option<CombatProjection>>>>,
     audit: &mut OptimizationAudit,
 ) -> Result<Option<OptimizationResult>, EffectSupportError> {
     let members = crew_effect_members(captain, first_bridge, second_bridge, &below_deck);
@@ -636,7 +766,7 @@ fn score_full_candidate(
 }
 
 fn cached_combat_projection_for_exact_candidate(
-    projection_cache: &mut BTreeMap<EffectCacheKey, Option<CombatProjection>>,
+    projection_cache: &Arc<Mutex<BTreeMap<EffectCacheKey, Option<CombatProjection>>>>,
     audit: &mut OptimizationAudit,
     target_ship: &CombatStaticShip,
     player_profile: &PlayerShipProfile,
@@ -645,7 +775,8 @@ fn cached_combat_projection_for_exact_candidate(
     battle_class: ProjectionBattleClass,
 ) -> Option<CombatProjection> {
     let cache_key = normalized_effect_cache_key(modifier_totals, conditions);
-    if let Some(cached) = projection_cache.get(&cache_key) {
+    let mut cache_lock = projection_cache.lock().unwrap();
+    if let Some(cached) = cache_lock.get(&cache_key) {
         audit.projection_cache.hits += 1;
         return *cached;
     }
@@ -657,7 +788,7 @@ fn cached_combat_projection_for_exact_candidate(
         modifier_totals,
         battle_class,
     );
-    projection_cache.insert(cache_key, computed);
+    cache_lock.insert(cache_key, computed);
     computed
 }
 
@@ -1452,9 +1583,42 @@ pub fn bridge_combination_count(pools: &ExactRolePools) -> usize {
 pub fn select_exact_ship_candidates(
     profile: &PlayerProfile,
     target: &TargetSpec,
+    projection_sources: &ProjectionSources,
 ) -> Vec<ExactShipCandidate> {
+    // Build hull-HP-based strength from the combat catalog (tier+level accurate).
+    // Falls back to the static-catalog heuristic for ships not in projection sources.
+    let combat_hull_hp: BTreeMap<&str, f64> = projection_sources
+        .player_ships
+        .iter()
+        .map(|ps| {
+            let total_hp = ps.static_ship.base.hull_hp
+                + ps.static_ship
+                    .components
+                    .iter()
+                    .map(|c| c.stats.hull_hp)
+                    .sum::<f64>();
+            (ps.player_ship_id.as_str(), total_hp)
+        })
+        .collect();
     let hard_counter_ids = hard_counter_ship_ids(target);
-    if !hard_counter_ids.is_empty() {
+    let has_owned_hard_counter = !hard_counter_ids.is_empty()
+        && profile
+            .owned_ships
+            .iter()
+            .any(|ship| hard_counter_ids.iter().any(|id| id == &ship.spec.id));
+
+    let effective_strength = |ship: &OwnedShip| -> f64 {
+        combat_hull_hp
+            .get(ship.ship_id.as_str())
+            .copied()
+            .unwrap_or_else(|| ship_strength(ship))
+    };
+
+    let mut candidates = Vec::new();
+
+    // Hard counter is included as one candidate but never the only one — a
+    // much stronger ship without the bonus may still produce a better result.
+    if has_owned_hard_counter {
         let hard_counter_set = hard_counter_ids
             .iter()
             .map(String::as_str)
@@ -1467,26 +1631,31 @@ pub fn select_exact_ship_candidates(
             .collect::<Vec<_>>();
         owned_counters.sort_by(ship_identity_order);
         if let Some(ship) = owned_counters.into_iter().next() {
-            return vec![ExactShipCandidate {
+            candidates.push(ExactShipCandidate {
                 ship,
                 reason: SearchedShipReason::HardCounter,
-            }];
+            });
         }
     }
 
-    let mut candidates = Vec::new();
-    if let Some(ship) = strongest_ship(profile.owned_ships.iter()) {
-        candidates.push(ExactShipCandidate {
-            ship,
-            reason: SearchedShipReason::StrongestOverall,
-        });
+    if let Some(ship) = strongest_ship_by(profile.owned_ships.iter(), &effective_strength) {
+        if !candidates
+            .iter()
+            .any(|candidate| candidate.ship.ship_id == ship.ship_id)
+        {
+            candidates.push(ExactShipCandidate {
+                ship,
+                reason: SearchedShipReason::StrongestOverall,
+            });
+        }
     }
 
-    if let Some(ship) = strongest_ship(
+    if let Some(ship) = strongest_ship_by(
         profile
             .owned_ships
             .iter()
             .filter(|ship| wins_triangle(&ship.spec.hull_type, &target.hull_type)),
+        &effective_strength,
     ) {
         if !candidates
             .iter()
@@ -1495,6 +1664,27 @@ pub fn select_exact_ship_candidates(
             candidates.push(ExactShipCandidate {
                 ship,
                 reason: SearchedShipReason::TriangleCounter,
+            });
+        }
+    }
+
+    // Always evaluate top ships by strength up to EXACT_MAX_COMBAT_SHIP_CANDIDATES.
+    let mut ranked: Vec<_> = profile.owned_ships.to_vec();
+    ranked.sort_by(|left, right| {
+        effective_strength(right)
+            .total_cmp(&effective_strength(left))
+            .then_with(|| left.spec.display_name.cmp(&right.spec.display_name))
+            .then_with(|| left.ship_id.cmp(&right.ship_id))
+    });
+    ranked.truncate(EXACT_MAX_COMBAT_SHIP_CANDIDATES);
+    for ship in ranked {
+        if !candidates
+            .iter()
+            .any(|candidate| candidate.ship.ship_id == ship.ship_id)
+        {
+            candidates.push(ExactShipCandidate {
+                ship,
+                reason: SearchedShipReason::StrongestOverall,
             });
         }
     }
@@ -1525,10 +1715,13 @@ fn hard_counter_ship_ids(target: &TargetSpec) -> Vec<String> {
     ids
 }
 
-fn strongest_ship<'a>(ships: impl Iterator<Item = &'a OwnedShip>) -> Option<OwnedShip> {
+fn strongest_ship_by<'a>(
+    ships: impl Iterator<Item = &'a OwnedShip>,
+    strength: &impl Fn(&OwnedShip) -> f64,
+) -> Option<OwnedShip> {
     ships.cloned().max_by(|left, right| {
-        ship_strength(left)
-            .total_cmp(&ship_strength(right))
+        strength(left)
+            .total_cmp(&strength(right))
             .then_with(|| right.spec.display_name.cmp(&left.spec.display_name))
             .then_with(|| right.ship_id.cmp(&left.ship_id))
     })
