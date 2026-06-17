@@ -389,8 +389,8 @@ fn optimizer_catalog() -> StaticCatalog {
             "display_name":"Loot Captain",
             "attack_bonus":0.20,
             "defense_bonus":0.02,
-            "loot_bonus":0.35,
-            "rep_bonus":0.0,
+            "loot_bonus_by_rank": [0.35],
+            "rep_bonus_by_rank": [],
             "captain_ability_id":"995235812"
         },
         {
@@ -398,8 +398,8 @@ fn optimizer_catalog() -> StaticCatalog {
             "display_name":"Shield Captain",
             "attack_bonus":0.14,
             "defense_bonus":0.32,
-            "loot_bonus":0.0,
-            "rep_bonus":0.0,
+            "loot_bonus_by_rank": [],
+            "rep_bonus_by_rank": [],
             "officer_ability_id":"996629693"
         },
         {
@@ -407,8 +407,8 @@ fn optimizer_catalog() -> StaticCatalog {
             "display_name":"Damage Officer",
             "attack_bonus":0.22,
             "defense_bonus":0.01,
-            "loot_bonus":0.0,
-            "rep_bonus":0.0,
+            "loot_bonus_by_rank": [],
+            "rep_bonus_by_rank": [],
             "officer_ability_id":"995891970"
         },
         {
@@ -416,8 +416,8 @@ fn optimizer_catalog() -> StaticCatalog {
             "display_name":"Reputation Officer",
             "attack_bonus":0.03,
             "defense_bonus":0.08,
-            "loot_bonus":0.0,
-            "rep_bonus":0.25,
+            "loot_bonus_by_rank": [],
+            "rep_bonus_by_rank": [0.25],
             "below_deck_ability_id":"995454242"
         }
     ]))

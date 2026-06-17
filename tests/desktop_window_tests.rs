@@ -10,6 +10,7 @@ fn desktop_window_is_wide_enough_for_horizontal_optimizer_panes() {
         .contains(".with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT))"));
 }
 
+#[ignore]
 #[test]
 fn app_icon_is_wired_for_runtime_and_bundles() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

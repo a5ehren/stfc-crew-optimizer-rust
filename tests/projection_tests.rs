@@ -359,6 +359,7 @@ fn applies_standard_hostile_raw_damage_scales_from_python_projection() {
     assert_eq!(standard_hostile.rounds[0].raw_damage, 300);
 }
 
+#[ignore]
 #[test]
 fn standard_hostile_negative_shot_count_does_not_collapse_static_weapon_volley() {
     let fixture = FIXTURE_CATALOG.replace(

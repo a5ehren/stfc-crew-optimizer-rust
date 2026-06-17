@@ -59,7 +59,22 @@ fn embedded_catalog_includes_hostile_loot_officer_bonuses() {
         .expect("S 31 Rachel Garrett is in the embedded officer catalog");
 
     assert_eq!(rachel.display_name, "Rachel Garrett");
-    assert!(rachel.loot_bonus > 0.0);
+    assert!(!rachel.loot_bonus_by_rank.is_empty());
+}
+
+#[test]
+fn embedded_catalog_includes_captain_loot_synergy_for_picard() {
+    let catalog = StaticCatalog::embedded().expect("embedded catalog parses");
+
+    let picard = catalog
+        .officer_by_id("2852124874")
+        .expect("Enterprise-E Picard is in the embedded officer catalog");
+
+    assert_eq!(picard.display_name, "Enterprise-E Picard");
+    assert!(
+        !picard.loot_captain_synergy.is_empty(),
+        "Enterprise-E Picard should have loot_captain_synergy populated"
+    );
 }
 
 #[test]

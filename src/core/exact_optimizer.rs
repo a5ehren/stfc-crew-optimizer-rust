@@ -1542,8 +1542,12 @@ fn optimistic_remaining_score(
         .map(|officer| {
             officer.spec.attack_bonus.max(0.0)
                 + officer.spec.defense_bonus.max(0.0)
-                + officer.spec.loot_bonus.max(0.0)
-                + officer.spec.rep_bonus.max(0.0)
+                + officer
+                    .spec
+                    .max_loot_bonus()
+                    .max(officer.spec.max_captain_loot_bonus())
+                    .max(0.0)
+                + officer.spec.max_rep_bonus().max(0.0)
                 + officer.spec.core_attack.max(0.0)
                 + officer.spec.core_defense.max(0.0)
                 + officer.spec.core_health.max(0.0)

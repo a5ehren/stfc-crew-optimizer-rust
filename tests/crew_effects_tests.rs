@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use stfc_crew_optimizer_rust::core::combat_static_catalog::CombatStaticCatalog;
 use stfc_crew_optimizer_rust::core::crew_effects::{
     evaluate_crew_effects, CrewMemberEffectInput, EffectSupportError, OfficerRole,
@@ -724,8 +725,8 @@ fn officer(
             core_health: 0.0,
             attack_bonus,
             defense_bonus,
-            loot_bonus,
-            rep_bonus: 0.0,
+            loot_bonus_by_rank: vec![loot_bonus],
+            rep_bonus_by_rank: vec![0.0],
             captain_ability_id: captain_ability_id.map(str::to_string),
             captain_ability_pvp_only: false,
             captain_ability_non_combat_only: false,
@@ -740,6 +741,10 @@ fn officer(
             portrait_internal_id: None,
             portrait_asset_name: None,
             portrait_identifier: None,
+            captain_synergy: BTreeMap::new(),
+            loot_captain_synergy: Vec::new(),
+            synergy_id: None,
+            officer_class: None,
         },
         level: 1,
         rank: 1,
@@ -1171,3 +1176,85 @@ const STATE_EFFECT_FIXTURE: &str = r#"{
     }]
   }
 }"#;
+
+
+#[test]
+fn synergy_bars_same_group_different_class_returns_2() {
+    let captain = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: Some("group-a".to_string()), 
+            officer_class: Some("command".to_string()),
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    let bridge = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: Some("group-a".to_string()), 
+            officer_class: Some("science".to_string()),
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    assert_eq!(stfc_crew_optimizer_rust::core::crew_effects::compute_synergy_bars(&bridge, &captain), 2);
+}
+
+#[test]
+fn synergy_bars_same_group_same_class_returns_1() {
+    let captain = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: Some("group-a".to_string()), 
+            officer_class: Some("command".to_string()),
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    let bridge = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: Some("group-a".to_string()), 
+            officer_class: Some("command".to_string()),
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    assert_eq!(stfc_crew_optimizer_rust::core::crew_effects::compute_synergy_bars(&bridge, &captain), 1);
+}
+
+#[test]
+fn synergy_bars_different_group_returns_0() {
+    let captain = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: Some("group-a".to_string()), 
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    let bridge = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: Some("group-b".to_string()), 
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    assert_eq!(stfc_crew_optimizer_rust::core::crew_effects::compute_synergy_bars(&bridge, &captain), 0);
+}
+
+#[test]
+fn synergy_bars_missing_synergy_id_returns_0() {
+    let captain = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: None, 
+            officer_class: Some("command".to_string()),
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    let bridge = OwnedOfficer { 
+        spec: OfficerSpec { 
+            synergy_id: Some("group-a".to_string()), 
+            ..Default::default() 
+        }, 
+        ..Default::default() 
+    };
+    assert_eq!(stfc_crew_optimizer_rust::core::crew_effects::compute_synergy_bars(&bridge, &captain), 0);
+}

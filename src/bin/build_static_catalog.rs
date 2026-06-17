@@ -1070,8 +1070,12 @@ fn officer_from_spec(
         core_health: health,
         attack_bonus: attack / 100.0,
         defense_bonus: (defense + health) / 200.0,
-        loot_bonus: ability_bonuses.loot,
-        rep_bonus: ability_bonuses.rep,
+        loot_bonus_by_rank: ability_bonuses.loot,
+        rep_bonus_by_rank: ability_bonuses.rep,
+        loot_captain_synergy: ability_bonuses.loot_captain,
+        synergy_id: scalar_string(officer.get("synergyId")).map(|s| s.to_string()),
+        officer_class: scalar_string(officer.get("officerClass")).map(|s| s.to_string()),
+        captain_synergy: ability_bonuses.captain_synergy,
         captain_ability_pvp_only: ability_is_pvp_only(&captain_ability_id, ability_specs),
         captain_ability_non_combat_only: ability_is_non_combat_only(
             &captain_ability_id,
@@ -1205,29 +1209,51 @@ fn ability_text_is_pvp_only(ability: &Value) -> bool {
     mentions_pvp && !mentions_non_pvp
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct AbilityBonuses {
-    loot: f64,
-    rep: f64,
+    loot: Vec<f64>,
+    loot_captain: Vec<f64>,
+    rep: Vec<f64>,
+    captain_synergy: BTreeMap<String, Vec<f64>>,
 }
 
 fn officer_ability_bonuses(officer: &Value, ability_specs: &Map<String, Value>) -> AbilityBonuses {
     let mut bonuses = AbilityBonuses::default();
-    for ability_id in ["captainManeuverId", "officerAbilityId"]
-        .iter()
-        .filter_map(|field| scalar_string(officer.get(*field)))
-    {
-        let Some(ability) = ability_specs.get(&ability_id) else {
-            continue;
-        };
-        let Some(modifier_code) = ability.get("modifierCode").and_then(Value::as_str) else {
-            continue;
-        };
-        let bonus = ability_ranked_bonus(ability);
-        if is_loot_modifier(modifier_code) {
-            bonuses.loot = bonuses.loot.max(bonus);
-        } else if is_reputation_modifier(modifier_code) {
-            bonuses.rep = bonuses.rep.max(bonus);
+    // Captain ability: collect synergy for ALL modifier codes, not just loot
+    if let Some(captain_ability_id) = scalar_string(officer.get("captainManeuverId")) {
+        if let Some(ability) = ability_specs.get(&captain_ability_id) {
+            if let Some(modifier_code) = ability.get("modifierCode").and_then(Value::as_str) {
+                // Store synergy for ALL captain ability modifier codes
+                bonuses.captain_synergy.insert(modifier_code.to_string(), ability_ranked_values(ability));
+                // Keep loot_captain for backward compatibility
+                if is_loot_modifier(modifier_code) {
+                    bonuses.loot_captain = ability_ranked_values(ability);
+                } else if is_reputation_modifier(modifier_code) {
+                    let ranked = ability_ranked_values(ability);
+                    if ranked.len() > bonuses.rep.len() {
+                        bonuses.rep = ranked;
+                    }
+                }
+            }
+        }
+    }
+    // Officer/below-deck abilities: loot indexed by officer rank
+    for field in ["officerAbilityId", "belowDecksAbilityId"] {
+        if let Some(ability_id) = scalar_string(officer.get(field)) {
+            if let Some(ability) = ability_specs.get(&ability_id) {
+                if let Some(modifier_code) = ability.get("modifierCode").and_then(Value::as_str) {
+                    let ranked = ability_ranked_values(ability);
+                    if is_loot_modifier(modifier_code) {
+                        if ranked.len() > bonuses.loot.len() {
+                            bonuses.loot = ranked;
+                        }
+                    } else if is_reputation_modifier(modifier_code) {
+                        if ranked.len() > bonuses.rep.len() {
+                            bonuses.rep = ranked;
+                        }
+                    }
+                }
+            }
         }
     }
     bonuses
@@ -1244,8 +1270,22 @@ fn ability_ranked_bonus(ability: &Value) -> f64 {
         .fold(0.0, f64::max)
 }
 
+fn ability_ranked_values(ability: &Value) -> Vec<f64> {
+    ability
+        .get("rankedBuffValues")
+        .or_else(|| ability.get("rankedValues"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .collect()
+}
+
 fn is_loot_modifier(modifier_code: &str) -> bool {
-    matches!(modifier_code, "27" | "28" | "71001")
+    matches!(
+        modifier_code,
+        "27" | "28" | "71001" | "145" | "242" | "244" | "245" | "75003" | "75004" | "78010"
+    )
 }
 
 fn is_reputation_modifier(modifier_code: &str) -> bool {

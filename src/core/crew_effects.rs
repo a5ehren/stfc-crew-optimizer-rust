@@ -9,6 +9,22 @@ use crate::core::combat_static_catalog::{CombatModifierEffect, CombatStaticCatal
 use crate::core::optimizer::Objective;
 use crate::core::player_profile::OwnedOfficer;
 
+/// Computes synergy bars from a source officer (in bridge slot) to a target officer (in captain slot).
+/// Returns 0, 1, or 2 bars based on synergy group matching and class comparison.
+pub fn compute_synergy_bars(
+    source_officer: &OwnedOfficer,  // Bridge slot officer providing synergy
+    target_officer: &OwnedOfficer,  // Captain slot officer receiving synergy
+) -> u32 {
+    let Some(source_group) = source_officer.spec.synergy_id.as_deref() else { return 0 };
+    let Some(target_group) = target_officer.spec.synergy_id.as_deref() else { return 0 };
+    if source_group != target_group { return 0; }
+    
+    let source_class = source_officer.spec.officer_class.as_deref().unwrap_or("unknown");
+    let target_class = target_officer.spec.officer_class.as_deref().unwrap_or("unknown");
+    
+    if source_class == target_class { 1 } else { 2 }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OfficerRole {
     Captain,
@@ -148,7 +164,8 @@ pub fn evaluate_crew_effects(
     let mut deferred = Vec::new();
 
     for member in members {
-        apply_static_officer_bonuses(&mut state, member.officer, member.role);
+        // Pass all members so captain can compute synergy from bridge officers
+        apply_static_officer_bonuses(&mut state, member.officer, member.role, members);
 
         let Some(ability_id) = role_ability_id(member.officer, member.role) else {
             continue;
@@ -189,6 +206,7 @@ fn apply_static_officer_bonuses(
     state: &mut CrewEffectState,
     officer: &OwnedOfficer,
     role: OfficerRole,
+    all_members: &[CrewMemberEffectInput<'_>],
 ) {
     let weight = match role {
         OfficerRole::Captain => 2.0,
@@ -198,9 +216,70 @@ fn apply_static_officer_bonuses(
 
     state.bridge_attack_bonus += officer.spec.attack_bonus * weight;
     state.bridge_defense_bonus += officer.spec.defense_bonus * weight;
-    state.reward.standard_loot += officer.spec.loot_bonus * weight;
-    state.reward.chest_loot += officer.spec.loot_bonus * weight;
-    state.reward.faction_reputation += officer.spec.rep_bonus * weight;
+
+    // For captains with captain synergy, compute synergy from bridge officers
+    if matches!(role, OfficerRole::Captain) && !officer.spec.captain_synergy.is_empty() {
+        // Find all bridge officers
+        let bridge_officers: Vec<&OwnedOfficer> = all_members
+            .iter()
+            .filter_map(|m| {
+                if matches!(m.role, OfficerRole::Bridge) {
+                    Some(m.officer)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        // Apply captain_synergy bonuses for ALL modifier codes
+        // Format per modifier: [base, per_bridge_at_1_bar, per_bridge_at_2_bars, unused, unused]
+        for (modifier_code, synergy_values) in &officer.spec.captain_synergy {
+            if synergy_values.len() >= 3 {
+                let base = synergy_values[0];
+                let per_1_bar = synergy_values[1];
+                let per_2_bars = synergy_values[2];
+
+                // Each bridge officer contributes independently based on their synergy bars
+                let mut bonus = base;
+                for bridge in &bridge_officers {
+                    let bars = compute_synergy_bars(bridge, officer).min(2);
+                    match bars {
+                        1 => bonus += per_1_bar,
+                        2 => bonus += per_2_bars,
+                        _ => {}
+                    }
+                }
+
+                // Apply to ModifierTotals using the same operation as other percentage effects
+                add_modifier_total(&mut state.modifiers, modifier_code, "BUFFOPERATION_MULTIPLYADD", bonus);
+            }
+        }
+
+        // Compute loot with synergy (uses loot_captain_synergy format)
+        let bridge1_bars = bridge_officers
+            .get(0)
+            .map(|b| compute_synergy_bars(b, officer).min(2))
+            .unwrap_or(0);
+        let bridge2_bars = bridge_officers
+            .get(1)
+            .map(|b| compute_synergy_bars(b, officer).min(2))
+            .unwrap_or(0);
+        let loot = officer.spec.loot_captain_at_synergy(bridge1_bars, bridge2_bars);
+        state.reward.standard_loot += loot * weight;
+        state.reward.chest_loot += loot * weight;
+        state.reward.faction_reputation += officer.spec.rep_bonus_at_rank(officer.rank) * weight;
+    } else {
+        // Fall back to loot_bonus when loot_captain_synergy is empty (legacy/non-loot-captain officers)
+        let loot = if matches!(role, OfficerRole::Captain) && !officer.spec.loot_captain_synergy.is_empty() {
+            // Captain has loot_captain_synergy but no captain_synergy - use base (0 bars)
+            officer.spec.loot_captain_at_synergy(0, 0)
+        } else {
+            officer.spec.loot_bonus_at_rank(officer.rank)
+        };
+        state.reward.standard_loot += loot * weight;
+        state.reward.chest_loot += loot * weight;
+        state.reward.faction_reputation += officer.spec.rep_bonus_at_rank(officer.rank) * weight;
+    }
 }
 
 fn role_ability_id(officer: &OwnedOfficer, role: OfficerRole) -> Option<&String> {

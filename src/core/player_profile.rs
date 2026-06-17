@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::core::raw_snapshot::RawSnapshot;
 use crate::core::static_catalog::{OfficerSpec, ShipSpec, StaticCatalog};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct OwnedShip {
     pub ship_id: String,
     pub spec: ShipSpec,
@@ -12,7 +12,7 @@ pub struct OwnedShip {
     pub tier: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct OwnedOfficer {
     pub officer_id: String,
     pub display_name: String,

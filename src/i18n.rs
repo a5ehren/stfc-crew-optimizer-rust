@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, BTreeMap};
 use std::sync::Arc;
 
 use crate::core::buff_summary::SourceCategory;
@@ -647,7 +647,7 @@ fn pseudo_text(source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, BTreeMap};
     use std::sync::Arc;
 
     use crate::core::static_catalog::{
@@ -889,8 +889,12 @@ mod tests {
             core_health: 0.0,
             attack_bonus: 0.0,
             defense_bonus: 0.0,
-            loot_bonus: 0.0,
-            rep_bonus: 0.0,
+            loot_bonus_by_rank: vec![],
+            rep_bonus_by_rank: vec![],
+            loot_captain_synergy: vec![],
+            synergy_id: None,
+            officer_class: None,
+            captain_synergy: BTreeMap::new(),
             captain_ability_id: None,
             captain_ability_pvp_only: false,
             captain_ability_non_combat_only: false,

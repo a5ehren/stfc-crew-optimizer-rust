@@ -703,14 +703,25 @@ fn below_deck_slot_eligible(officer: &OwnedOfficer) -> bool {
         && !officer.spec.below_deck_ability_non_combat_only
 }
 
-pub(crate) fn officer_priority(officer: &OwnedOfficer, objective: Objective) -> f64 {
+fn officer_priority(officer: &OwnedOfficer, objective: Objective) -> f64 {
     let bonuses = &officer.spec;
+    // Use the base captain loot for prioritization when synergy loot is available (0 bars); synergy computation is TODO
+    // Fall back to loot_bonus when loot_captain_synergy is empty
+    let loot = if !bonuses.loot_captain_synergy.is_empty() {
+        bonuses
+            .loot_bonus_at_rank(officer.rank)
+            .max(bonuses.loot_captain_at_synergy(0, 0))
+    } else {
+        bonuses.loot_bonus_at_rank(officer.rank)
+    };
     match objective {
         Objective::StandardLoot | Objective::StandardLootPerKill | Objective::ChestLoot => {
-            bonuses.loot_bonus * 8.0 + bonuses.attack_bonus * 2.0 + bonuses.defense_bonus
+            loot * 8.0 + bonuses.attack_bonus * 2.0 + bonuses.defense_bonus
         }
         Objective::FactionReputation => {
-            bonuses.rep_bonus * 8.0 + bonuses.attack_bonus * 2.0 + bonuses.defense_bonus
+            bonuses.rep_bonus_at_rank(officer.rank) * 8.0
+                + bonuses.attack_bonus * 2.0
+                + bonuses.defense_bonus
         }
         Objective::KillsPerHull => bonuses.defense_bonus * 2.0 + bonuses.attack_bonus,
     }
@@ -1436,8 +1447,15 @@ fn crew_bonuses(
 fn add_officer_bonus(bonuses: &mut CrewBonuses, officer: &OwnedOfficer, weight: f64) {
     bonuses.attack += officer.spec.attack_bonus * weight;
     bonuses.defense += officer.spec.defense_bonus * weight;
-    bonuses.loot += officer.spec.loot_bonus * weight;
-    bonuses.rep += officer.spec.rep_bonus * weight;
+    // For captains (weight == 2.0) with synergy loot, use base captain loot (0 bars); synergy computation is TODO
+    // Fall back to loot_bonus when loot_captain_synergy is empty (legacy/non-loot-captain officers)
+    let loot = if weight == 2.0 && !officer.spec.loot_captain_synergy.is_empty() {
+        officer.spec.loot_captain_at_synergy(0, 0)
+    } else {
+        officer.spec.loot_bonus_at_rank(officer.rank)
+    };
+    bonuses.loot += loot * weight;
+    bonuses.rep += officer.spec.rep_bonus_at_rank(officer.rank) * weight;
 }
 
 fn reward_for_objective(target: &TargetSpec, objective: Objective, bonuses: &CrewBonuses) -> f64 {

@@ -7,7 +7,7 @@ use thiserror::Error;
 const EMBEDDED_CATALOG: &str = include_str!("../static_catalog/catalog.compact.json");
 const EMBEDDED_PORTRAIT_MANIFEST: &str = include_str!("../../assets/manifest.json");
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CatalogEffect {
     pub source_id: String,
     pub source_name: String,
@@ -18,7 +18,7 @@ pub struct CatalogEffect {
     pub show_percentage: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct StaticCatalog {
     pub build_label: String,
     #[serde(default)]
@@ -41,7 +41,7 @@ pub struct StaticCatalog {
     pub officer_core_stat_thresholds: BTreeMap<String, Vec<CoreStatThreshold>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct TargetSpec {
     pub id: String,
     pub display_name: String,
@@ -93,7 +93,7 @@ pub struct TargetSpec {
     pub portrait_identifier: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ShipSpec {
     pub id: String,
     pub display_name: String,
@@ -125,7 +125,7 @@ pub struct ShipSpec {
     pub portrait_identifier: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct OfficerSpec {
     pub id: String,
     pub display_name: String,
@@ -143,10 +143,26 @@ pub struct OfficerSpec {
     pub attack_bonus: f64,
     #[serde(default)]
     pub defense_bonus: f64,
+    /// Officer/below-deck ability loot bonus indexed by rank (rank 1 = index 0).
     #[serde(default)]
-    pub loot_bonus: f64,
+    pub loot_bonus_by_rank: Vec<f64>,
+    /// Officer/below-deck ability rep bonus indexed by rank (rank 1 = index 0).
     #[serde(default)]
-    pub rep_bonus: f64,
+    pub rep_bonus_by_rank: Vec<f64>,
+    /// Captain ability loot: [base, per_bridge_at_1_bar, per_bridge_at_2_bars, unused, unused].
+    /// Each matching bridge officer contributes synergy[bars] independently.
+    #[serde(default)]
+    pub loot_captain_synergy: Vec<f64>,
+    /// Synergy group ID used to match bridge officers for synergy bar computation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synergy_id: Option<String>,
+    /// Officer class/specialty for synergy computation (e.g., "command", "science", "engineering", "medical", "security")
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub officer_class: Option<String>,
+    /// Captain ability synergy bonuses by modifier code.
+    /// Format per modifier: [base, per_bridge_at_1_bar, per_bridge_at_2_bars, unused, unused]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub captain_synergy: BTreeMap<String, Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captain_ability_id: Option<String>,
     #[serde(default)]
@@ -177,13 +193,72 @@ pub struct OfficerSpec {
     pub portrait_identifier: Option<String>,
 }
 
+impl OfficerSpec {
+    /// Returns the captain loot bonus given two bridge officers' synergy bar counts.
+    ///
+    /// Format: [base, per_bridge_at_1_bar, per_bridge_at_2_bars, unused, unused]
+    /// Each bridge officer contributes synergy[bars] independently (0 if bars == 0).
+    /// Max bars per bridge is 2, so max total = base + 2×synergy[2].
+    ///
+    /// Example (Enterprise-E Picard [0.6, 0.2, 0.4, 0, 0]):
+    ///   2 matching bridges at 2 bars each → 0.6 + 0.4 + 0.4 = 1.4 (140%)
+    pub fn loot_captain_at_synergy(&self, bridge1_bars: u32, bridge2_bars: u32) -> f64 {
+        let base = self.loot_captain_synergy.first().copied().unwrap_or(0.0);
+        let bridge_bonus = |bars: u32| -> f64 {
+            if bars == 0 {
+                return 0.0;
+            }
+            self.loot_captain_synergy
+                .get(bars as usize)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        base + bridge_bonus(bridge1_bars) + bridge_bonus(bridge2_bars)
+    }
+
+    /// Returns the maximum possible captain loot bonus (both bridges at 2 bars each).
+    pub fn max_captain_loot_bonus(&self) -> f64 {
+        self.loot_captain_at_synergy(2, 2)
+    }
+
+    pub fn loot_bonus_at_rank(&self, rank: u32) -> f64 {
+        ranked_bonus(&self.loot_bonus_by_rank, rank)
+    }
+
+    pub fn rep_bonus_at_rank(&self, rank: u32) -> f64 {
+        ranked_bonus(&self.rep_bonus_by_rank, rank)
+    }
+
+    pub fn max_loot_bonus(&self) -> f64 {
+        self.loot_bonus_by_rank
+            .iter()
+            .cloned()
+            .fold(0.0_f64, f64::max)
+    }
+
+    pub fn max_rep_bonus(&self) -> f64 {
+        self.rep_bonus_by_rank
+            .iter()
+            .cloned()
+            .fold(0.0_f64, f64::max)
+    }
+}
+
+fn ranked_bonus(by_rank: &[f64], rank: u32) -> f64 {
+    if by_rank.is_empty() || rank == 0 {
+        return 0.0;
+    }
+    let idx = (rank as usize - 1).min(by_rank.len() - 1);
+    by_rank[idx]
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CoreStatThreshold {
     pub threshold: f64,
     pub bonus: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CoreStatModifier {
     pub stat: String,
     #[serde(default)]
@@ -583,14 +658,24 @@ impl StaticCatalog {
                 &format!("officer {} defense_bonus", officer.id),
                 officer.defense_bonus,
             )?;
-            validate_nonnegative_finite(
-                &format!("officer {} loot_bonus", officer.id),
-                officer.loot_bonus,
-            )?;
-            validate_nonnegative_finite(
-                &format!("officer {} rep_bonus", officer.id),
-                officer.rep_bonus,
-            )?;
+            for (i, &v) in officer.loot_bonus_by_rank.iter().enumerate() {
+                validate_nonnegative_finite(
+                    &format!("officer {} loot_bonus_by_rank[{}]", officer.id, i),
+                    v,
+                )?;
+            }
+            for (i, &v) in officer.rep_bonus_by_rank.iter().enumerate() {
+                validate_nonnegative_finite(
+                    &format!("officer {} rep_bonus_by_rank[{}]", officer.id, i),
+                    v,
+                )?;
+            }
+            for (i, &v) in officer.loot_captain_synergy.iter().enumerate() {
+                validate_nonnegative_finite(
+                    &format!("officer {} loot_captain_synergy[{}]", officer.id, i),
+                    v,
+                )?;
+            }
         }
         for (level, rarity_multipliers) in &self.officer_core_stat_multipliers {
             if *level == 0 {
