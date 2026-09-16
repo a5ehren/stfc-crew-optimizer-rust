@@ -18,7 +18,7 @@ dioxus = { version = "0.7.9", default-features = false, features = [
 ] }
 dioxus-icons = { version = "0.1.0", default-features = false }
 dioxus-primitives = { git = "https://github.com/DioxusLabs/components", version = "0.0.1", default-features = false }
-fluent-templates = "0.14"
+fluent-templates = "0.15"
 getrandom = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
